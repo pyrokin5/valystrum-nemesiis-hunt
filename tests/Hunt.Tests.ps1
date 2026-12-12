@@ -2417,3 +2417,189 @@ Describe '2.4.0 finding NemesIIS evidence: compile cache, 4663, HTTPERR and arch
         }
     }
 }
+
+Describe '2.4.1 exposure, IIS tampering and IIS2Bleed' {
+    Context '#12 Microsoft workaround settings (Microsoft Security blog, 2026-12-11)' {
+        It 'finds <Case>' -ForEach @(
+            @{ Case = 'the switch in AppContextSwitchOverrides'; App = $false; Want = 'Switch.System.IO.UseLegacyPathHandling is true'
+                Xml = '<configuration><runtime><AppContextSwitchOverrides value="Switch.System.Other=false; Switch.System.IO.UseLegacyPathHandling=true" /></runtime></configuration>' }
+            @{ Case = 'the switch as an appSettings key'; App = $false; Want = 'Switch.System.IO.UseLegacyPathHandling is true'
+                Xml = '<configuration><appSettings><add value="True" key="AppContext.SetSwitch:Switch.System.IO.UseLegacyPathHandling" /></appSettings></configuration>' }
+            @{ Case = 'an old targetFramework'; App = $true; Want = 'httpRuntime targetFramework 4.5 is below 4.6.2'
+                Xml = '<configuration><system.web><httpRuntime targetFramework="4.5" /></system.web></configuration>' }
+            @{ Case = 'urlLinePragmas'; App = $false; Want = 'urlLinePragmas is true'
+                Xml = '<configuration><location path="shop"><system.web><compilation debug="false" urlLinePragmas="true" /></system.web></location></configuration>' }
+            @{ Case = 'an application root without targetFramework'; App = $true; Want = 'no httpRuntime targetFramework'
+                Xml = '<configuration><system.web><compilation targetFramework="4.8" /></system.web></configuration>' }
+            @{ Case = 'an old targetFramework in a config with the 2005 default namespace'; App = $true; Want = 'httpRuntime targetFramework 4.0 is below 4.6.2'
+                Xml = '<configuration xmlns="http://schemas.microsoft.com/.NetConfiguration/v2.0"><system.web><httpRuntime targetFramework="4.0" /></system.web></configuration>' }
+        ) {
+            @(Get-WorkaroundGaps $Xml $App) | Should -Contain $Want
+        }
+        It 'leaves a hardened or unrelated config alone: <Case>' -ForEach @(
+            @{ Case = 'targetFramework 4.8'; App = $true; Xml = '<configuration><system.web><httpRuntime targetFramework="4.8" /><compilation urlLinePragmas="false" /></system.web></configuration>' }
+            @{ Case = 'old targetFramework, switch set to false'; App = $true; Xml = '<configuration><appSettings><add key="AppContext.SetSwitch:Switch.System.IO.UseLegacyPathHandling" value="false" /></appSettings><system.web><httpRuntime targetFramework="4.5" /></system.web></configuration>' }
+            @{ Case = 'no targetFramework below an application root'; App = $false; Xml = '<configuration><system.web><pages /></system.web></configuration>' }
+            @{ Case = 'not XML'; App = $true; Xml = 'not a config file' }
+        ) {
+            @(Get-WorkaroundGaps $Xml $App).Count | Should -Be 0
+        }
+        It 'sees LinePragmas="true" in a page directive only' {
+            Test-LinePragmasDirective '<%@ Page Language="C#" LinePragmas="true" AutoEventWireup="true" %>' | Should -BeTrue
+            Test-LinePragmasDirective "<%@ Control linepragmas='True' %>" | Should -BeTrue
+            Test-LinePragmasDirective '<%@ Page Language="C#" LinePragmas="false" %>' | Should -BeFalse
+            Test-LinePragmasDirective '<p>LinePragmas="true" in the text</p>' | Should -BeFalse
+        }
+        It 'sees a Defender exclusion that covers the compile folder: <Excl> is <Hit>' -ForEach @(
+            @{ Excl = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files'; Hit = $true }
+            @{ Excl = 'C:\Windows\Microsoft.NET\'; Hit = $true }
+            @{ Excl = 'C:\Windows\Microsoft.NET\Framework64\*\Temporary ASP.NET Files'; Hit = $true }
+            @{ Excl = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319'; Hit = $false }
+            @{ Excl = 'C:\inetpub\logs'; Hit = $false }
+        ) {
+            Test-ExclusionCovers $Excl 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files' | Should -Be $Hit
+        }
+    }
+
+    Context '#13 IIS configuration state (SigmaHQ, Elastic, Microsoft 2022)' {
+        BeforeAll {
+            $script:Ahc = @'
+<configuration>
+  <system.applicationHost>
+    <sites>
+      <siteDefaults><logFile directory="%SystemDrive%\inetpub\logs\LogFiles" /></siteDefaults>
+      <site name="Shop" id="2"><logFile enabled="false" /></site>
+      <site name="Default Web Site" id="1"><logFile directory="D:\Logs" /></site>
+    </sites>
+  </system.applicationHost>
+  <system.webServer>
+    <isapiFilters>
+      <filter name="ASP.Net_4.0_64bit" path="%windir%\Microsoft.NET\Framework64\v4.0.30319\aspnet_filter.dll" />
+      <filter name="Helper" path="D:\Tools\helper.dll" />
+    </isapiFilters>
+    <modules>
+      <add name="FormsAuthentication" type="System.Web.Security.FormsAuthenticationModule" />
+      <add name="StaticFileModule" />
+    </modules>
+    <handlers>
+      <add name="StaticFile" path="*" verb="*" modules="StaticFileModule,DefaultDocumentModule" />
+      <add name="ImageProxy" path="*.png" verb="GET" type="Contoso.ImageHandler, Contoso" />
+    </handlers>
+  </system.webServer>
+  <location path="Shop">
+    <system.webServer>
+      <httpLogging dontLog="true" />
+      <modules><add name="Helper" type="Helper.Module, Helper" /></modules>
+    </system.webServer>
+  </location>
+</configuration>
+'@
+        }
+        It 'reports <Check> as <Sev>' -ForEach @(
+            @{ Check = 'IIS logging switched off'; Sev = 'Medium'; Detail = 'Shop' }
+            @{ Check = 'IIS site log switched off'; Sev = 'Medium'; Detail = 'Shop' }
+            @{ Check = 'ISAPI filter outside Windows'; Sev = 'Medium'; Detail = 'D:\Tools\helper.dll' }
+            @{ Check = 'Handler for image or static files'; Sev = 'Medium'; Detail = '*.png' }
+            @{ Check = 'IIS managed module (not Microsoft)'; Sev = 'Info'; Detail = 'Helper.Module' }
+        ) {
+            $r = @(Get-IisConfigTampering $Ahc $false | Where-Object Check -eq $Check)
+            $r.Count | Should -Be 1
+            $r[0].Severity | Should -Be $Sev
+            $r[0].Detail | Should -BeLike "*$Detail*"
+        }
+        It 'raises logging switched off and new modules when the file changed in the window' {
+            $r = @(Get-IisConfigTampering $Ahc $true)
+            ($r | Where-Object Check -eq 'IIS logging switched off').Severity | Should -Be 'High'
+            ($r | Where-Object Check -eq 'IIS managed module (not Microsoft)').Severity | Should -Be 'Medium'
+        }
+        It 'leaves the built-in parts alone' {
+            $r = @(Get-IisConfigTampering $Ahc $false)
+            $r.Detail -join ' ' | Should -Not -Match 'aspnet_filter|FormsAuthentication|StaticFile'
+            @(Get-IisConfigTampering 'not xml' $true).Count | Should -Be 0
+        }
+        It 'switches off logging for every site through siteDefaults' {
+            $x = '<configuration><system.applicationHost><sites><siteDefaults><logFile enabled="false" /></siteDefaults></sites></system.applicationHost></configuration>'
+            (@(Get-IisConfigTampering $x $false))[0].Detail | Should -BeLike '*all sites*'
+        }
+        It 'reads a web.config with the 2005 default namespace' {
+            $x = '<configuration xmlns="http://schemas.microsoft.com/.NetConfiguration/v2.0"><system.webServer><httpLogging dontLog="true" /></system.webServer></configuration>'
+            (@(Get-IisConfigTampering $x $false)).Check | Should -Be 'IIS logging switched off'
+        }
+        It 'rates IIS configuration event 29: <Case>' -ForEach @(
+            @{ Case = 'logging switched off'; Cfg = '/system.webServer/httpLogging/@dontLog'; New = 'true'; Sev = 'High' }
+            @{ Case = 'a new module'; Cfg = '/system.webServer/modules/add[@name="ProxyShell"]'; New = 'ProxyShell'; Sev = 'Medium' }
+            @{ Case = 'a module removed'; Cfg = '/system.webServer/modules/remove[@name="X"]'; New = ''; Sev = 'Info' }
+        ) {
+            (Get-IisConfigEventRating @{ Configuration = $Cfg; NewValue = $New }).Sev | Should -Be $Sev
+        }
+        It 'ignores built-in modules and other changes in event 29' {
+            Get-IisConfigEventRating @{ Configuration = '/system.webServer/modules/add[@name="StaticFileModule"]'; NewValue = 'StaticFileModule' } | Should -BeNullOrEmpty
+            Get-IisConfigEventRating @{ Configuration = '/system.webServer/httpLogging/@dontLog'; NewValue = 'false' } | Should -BeNullOrEmpty
+            Get-IisConfigEventRating @{ Configuration = '/system.webServer/defaultDocument/@enabled'; NewValue = 'true' } | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '#13 IIS tampering commands (NEM-IIS-003)' {
+        It 'matches <Cat>: <Cmd>' -ForEach @(
+            @{ Cat = 'IIS logging switched off'; Cmd = 'C:\Windows\System32\inetsrv\appcmd.exe set config /section:httplogging /dontLog:True' }
+            @{ Cat = 'IIS logging switched off'; Cmd = 'Set-WebConfigurationProperty -PSPath IIS:\ -Filter system.webServer/httpLogging -Name dontLog -Value $true' }
+            @{ Cat = 'IIS module or GAC install'; Cmd = 'appcmd.exe install module /name:ProxyShell /image:C:\Windows\Temp\p.dll' }
+            @{ Cat = 'IIS module or GAC install'; Cmd = '"C:\Tools\gacutil.exe" /I C:\Windows\Temp\Mod.dll' }
+            @{ Cat = 'IIS module or GAC install'; Cmd = '[System.EnterpriseServices.Internal.Publish]::new().GacInstall("C:\x\Mod.dll")' }
+            @{ Cat = 'IIS module or GAC install'; Cmd = 'New-WebGlobalModule -Name Helper -Image C:\x\h.dll' }
+            @{ Cat = 'IIS credential dump'; Cmd = 'appcmd list apppool /text:*' }
+            @{ Cat = 'IIS credential dump'; Cmd = 'appcmd.exe list apppool "Shop" /text:processModel.password' }
+            @{ Cat = 'IIS credential dump'; Cmd = 'aspnet_regiis.exe -pdf "connectionStrings" "C:\inetpub\wwwroot"' }
+            @{ Cat = 'IIS log deletion'; Cmd = 'cmd /c del /q C:\inetpub\logs\LogFiles\W3SVC1\*.log' }
+            @{ Cat = 'IIS log deletion'; Cmd = 'Remove-Item -Recurse C:\Windows\System32\LogFiles\HTTPERR\*' }
+        ) {
+            $Cmd | Should -Match $Harvest[$Cat]
+            $HarvestRuleIds[$Cat] | Should -Be 'NEM-IIS-003'
+        }
+        It 'does not match routine IIS commands: <Cmd>' -ForEach @(
+            @{ Cmd = 'appcmd.exe list apppool' }
+            @{ Cmd = 'appcmd set config /section:httplogging /dontLog:False' }
+            @{ Cmd = 'appcmd list site' }
+            @{ Cmd = 'Get-ChildItem C:\inetpub\logs\LogFiles' }
+        ) {
+            foreach ($c in 'IIS logging switched off', 'IIS module or GAC install', 'IIS credential dump', 'IIS log deletion') { $Cmd | Should -Not -Match $Harvest[$c] }
+        }
+        It 'rates logging switched off High from any parent, the rest Medium unless w3wp.exe started them' {
+            Get-HarvestSeverity 'IIS logging switched off' $false | Should -Be 'High'
+            Get-HarvestSeverity 'IIS module or GAC install' $false | Should -Be 'Medium'
+            Get-HarvestSeverity 'IIS log deletion' $true | Should -Be 'High'
+        }
+    }
+
+    Context '#14 IIS2Bleed short-name 404 and 206 range read (Elastic, Talos)' {
+        BeforeAll {
+            $script:BleedHdr = '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip cs(User-Agent) sc-status sc-substatus sc-win32-status time-taken'
+            function New-BleedLog([string[]]$Lines) {
+                $p = Join-Path $TestDrive ("bleed{0}.log" -f [guid]::NewGuid().ToString('N'))
+                Set-Content -LiteralPath $p -Value (@($BleedHdr) + $Lines)
+                Get-Item -LiteralPath $p
+            }
+        }
+        BeforeEach { $Captured.Clear() }
+        It 'reports one row for a short-name 404 and a 206 with Win32 998 from one client within 30 s: <Case>' -ForEach @(
+            @{ Case = '404 first'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /WEB~1.CON - 443 203.0.113.9 - 404 0 0 3', '2026-12-10 10:00:05 10.0.0.5 GET /img/logo.png - 443 203.0.113.9 - 206 0 998 4', '2026-12-10 10:00:06 10.0.0.5 GET /img/a.png - 443 203.0.113.9 - 206 0 998 4') }
+            @{ Case = '206 first'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /img/logo.png - 443 203.0.113.9 - 206 0 998 4', '2026-12-10 10:00:20 10.0.0.5 GET /web~1.con - 443 203.0.113.9 - 404 0 0 3') }
+        ) {
+            Invoke-IisLogScan -Files @(New-BleedLog $L) -Since ([datetime]'2026-01-01') -Staged @() | Out-Null
+            $hit = @($Captured | Where-Object RuleId -eq 'NEM-HTTP-009')
+            $hit.Count | Should -Be 1
+            $hit[0].Severity | Should -Be 'Medium'
+            $hit[0].EvidenceType | Should -Be 'ExploitationAttempt'
+            $hit[0].Detail | Should -BeLike '*203.0.113.9*'
+        }
+        It 'stays quiet for <Case>' -ForEach @(
+            @{ Case = 'more than 30 s apart'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /WEB~1.CON - 443 203.0.113.9 - 404 0 0 3', '2026-12-10 10:00:45 10.0.0.5 GET /img/logo.png - 443 203.0.113.9 - 206 0 998 4') }
+            @{ Case = 'two clients'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /WEB~1.CON - 443 203.0.113.9 - 404 0 0 3', '2026-12-10 10:00:05 10.0.0.5 GET /img/logo.png - 443 198.51.100.7 - 206 0 998 4') }
+            @{ Case = 'a normal range read'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /WEB~1.CON - 443 203.0.113.9 - 404 0 0 3', '2026-12-10 10:00:05 10.0.0.5 GET /video.mp4 - 443 203.0.113.9 - 206 0 0 4') }
+            @{ Case = 'no short name'; L = @('2026-12-10 10:00:00 10.0.0.5 GET /web.config - 443 203.0.113.9 - 404 0 0 3', '2026-12-10 10:00:05 10.0.0.5 GET /img/logo.png - 443 203.0.113.9 - 206 0 998 4') }
+        ) {
+            Invoke-IisLogScan -Files @(New-BleedLog $L) -Since ([datetime]'2026-01-01') -Staged @() | Out-Null
+            @($Captured | Where-Object RuleId -eq 'NEM-HTTP-009').Count | Should -Be 0
+        }
+    }
+}

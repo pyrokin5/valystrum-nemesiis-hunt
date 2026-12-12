@@ -36,7 +36,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.4.0
+    Version:   2.4.1
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -61,7 +61,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ScriptStart = Get-Date
-$ScriptVersion = '2.4.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.4.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -509,6 +509,94 @@ function Get-HttpErrDir([string]$Dir) {
     if (-not $Dir) { $Dir = "$env:windir\System32\LogFiles" }
     [IO.Path]::Combine([Environment]::ExpandEnvironmentVariables($Dir), 'HTTPERR')
 }
+# Microsoft (Security blog 2026-12-11, workaround 4c): settings that keep legacy path handling or URL line pragmas on.
+# These matter while the .NET fix is missing. A targetFramework on <compilation> does not count, only the one on <httpRuntime>.
+$script:NoTargetFrameworkGap = 'no httpRuntime targetFramework'
+function Get-WorkaroundGaps([string]$Text, [bool]$AppRoot) {
+    # Old (2005) web.config files put a default namespace on <configuration>; without it XPath finds nothing.
+    try { $x = [xml]($Text -replace '\sxmlns="[^"]*"', '') } catch { return }
+    if (-not $x) { return }
+    $legacy = $null   # $true / $false when a config sets the switch, $null when it does not
+    foreach ($o in $x.SelectNodes('//runtime/AppContextSwitchOverrides[@value]')) {
+        foreach ($kv in ([string]$o.value -split ';')) {
+            if ($kv -match '^\s*Switch\.System\.(\[IO\]|IO)\.UseLegacyPathHandling\s*=\s*(true|false)\s*$') { $legacy = $Matches[2] -eq 'true' }
+        }
+    }
+    foreach ($a in $x.SelectNodes('//appSettings/add[@key]')) {
+        if ([string]$a.key -match '^\s*AppContext\.SetSwitch:Switch\.System\.(\[IO\]|IO)\.UseLegacyPathHandling\s*$' -and [string]$a.value -match '^\s*(true|false)\s*$') { $legacy = $Matches[1] -eq 'true' }
+    }
+    if ($legacy -eq $true) { 'Switch.System.IO.UseLegacyPathHandling is true' }
+    $tf = @($x.SelectNodes('//system.web/httpRuntime[@targetFramework]') | ForEach-Object { [string]$_.targetFramework })
+    foreach ($t in $tf) {
+        $v = $null
+        if ($legacy -ne $false -and [version]::TryParse($t, [ref]$v) -and $v -lt [version]'4.6.2') { "httpRuntime targetFramework $t is below 4.6.2" }
+    }
+    if ($AppRoot -and -not $tf.Count -and $legacy -ne $false) { $NoTargetFrameworkGap }
+    if ($x.SelectNodes('//system.web/compilation[@urlLinePragmas]') | Where-Object { [string]$_.urlLinePragmas -eq 'true' }) { 'urlLinePragmas is true' }
+}
+# The same workaround for page files: LinePragmas="true" in an @ Page, @ Control or @ Master directive.
+function Test-LinePragmasDirective([string]$Text) { $Text -match '<%@\s*(Page|Control|Master)\b[^%]*\bLinePragmas\s*=\s*["'']?true\b' }
+# True when a Defender exclusion path (wildcards and environment variables allowed) covers the folder $Dir.
+function Test-ExclusionCovers([string]$Exclusion, [string]$Dir) {
+    $e = [Environment]::ExpandEnvironmentVariables($Exclusion).TrimEnd('\')
+    [bool]($e -and (($Dir.TrimEnd('\') + '\') -like ($e + '\*')))
+}
+# NEM-IIS-001: IIS configuration that hides requests or loads extra code (SigmaHQ, Elastic; Microsoft 2022: "a handler for
+# image files is suspicious itself"). Reads applicationHost.config or a web.config. $Recent: the file changed in the window.
+$script:StaticExtRx = '^\*?\.(png|jpe?g|gif|bmp|ico|svg|webp|tiff?|css|js|txt)$'
+function Get-IisConfigTampering([string]$Text, [bool]$Recent) {
+    try { $x = [xml]($Text -replace '\sxmlns="[^"]*"', '') } catch { return }
+    if (-not $x) { return }
+    $where = { param($n) $l = $n.SelectSingleNode('ancestor::location[@path]'); if ($l -and $l.path) { " (location $($l.path))" } }
+    foreach ($n in $x.SelectNodes('//system.webServer/httpLogging[@dontLog]')) {
+        if ([string]$n.dontLog -eq 'true') { [pscustomobject]@{ Check = 'IIS logging switched off'; Severity = $(if ($Recent) { 'High' } else { 'Medium' }); Detail = "httpLogging dontLog=true$(& $where $n): IIS writes no request log there" } }
+    }
+    foreach ($n in $x.SelectNodes('//sites/siteDefaults/logFile[@enabled] | //sites/site/logFile[@enabled]')) {
+        if ([string]$n.enabled -eq 'false') {
+            $site = if ($n.ParentNode.LocalName -eq 'siteDefaults') { 'all sites (siteDefaults)' } else { "site $($n.ParentNode.name)" }
+            [pscustomobject]@{ Check = 'IIS site log switched off'; Severity = 'Medium'; Detail = "logFile enabled=false for $site" }
+        }
+    }
+    foreach ($n in $x.SelectNodes('//isapiFilters/filter[@path]')) {
+        $img = [Environment]::ExpandEnvironmentVariables([string]$n.path)
+        if ($img -notlike "$env:windir\*") { [pscustomobject]@{ Check = 'ISAPI filter outside Windows'; Severity = 'Medium'; Detail = "$($n.name): $img$(& $where $n)" } }
+    }
+    foreach ($n in $x.SelectNodes('//handlers/add[@path]')) {
+        $code = "$($n.type)$($n.scriptProcessor)"
+        if (-not $code -and [string]$n.modules -notmatch '^\s*StaticFileModule\b') { $code = [string]$n.modules }
+        if ($code -and [string]$n.path -match $StaticExtRx) { [pscustomobject]@{ Check = 'Handler for image or static files'; Severity = 'Medium'; Detail = "$($n.name): $($n.path) -> $code$(& $where $n)" } }
+    }
+    foreach ($n in $x.SelectNodes('//modules/add[@type]')) {
+        if ([string]$n.type -notmatch '^\s*(System|Microsoft)\.') { [pscustomobject]@{ Check = 'IIS managed module (not Microsoft)'; Severity = $(if ($Recent) { 'Medium' } else { 'Info' }); Detail = "$($n.name): $($n.type)$(& $where $n); compare with your known-good list" } }
+    }
+}
+# NEM-IIS-002: Microsoft-IIS-Configuration/Operational event 29 (SigmaHQ: logging switched off high, module added medium,
+# module removed low). The log is off by default. Returns $null for anything else.
+$script:IisBuiltinModules = @('AnonymousAuthenticationModule', 'CustomErrorModule', 'DefaultDocumentModule', 'DirectoryListingModule', 'FileCacheModule',
+    'HttpCacheModule', 'HttpLoggingModule', 'ProtocolSupportModule', 'RequestFilteringModule', 'StaticCompressionModule', 'StaticFileModule', 'TokenCacheModule', 'UriCacheModule')
+function Get-IisConfigEventRating($D) {
+    $c = [string]$D['Configuration']; $v = [string]$D['NewValue']
+    if ($c -match '/system\.webServer/httpLogging/@dontLog$' -and $v -eq 'true') { return @{ Sev = 'High'; Label = 'HTTP logging switched off' } }
+    if ($c -match '/system\.webServer/modules/add' -and $v -and $v -notin $IisBuiltinModules) { return @{ Sev = 'Medium'; Label = 'IIS module added' } }
+    if ($c -match '/system\.webServer/modules/remove') { return @{ Sev = 'Info'; Label = 'IIS module removed' } }
+}
+# NEM-HTTP-009, IIS2Bleed (CVE-2026-145705, an HTTP.sys bug; not NemesIIS). Elastic: a short-name GET that returns 404 with
+# Win32 status 0, and a 206 with Win32 status 998 (ERROR_NOACCESS) from the same client within 30 seconds either way.
+function Get-Iis2BleedRole($Rec) {
+    if ([string]$Rec.HttpStatus -eq '206' -and [string]$Rec.Win32Status -eq '998') { return 'Range' }
+    if ([string]$Rec.HttpStatus -eq '404' -and [string]$Rec.Win32Status -eq '0' -and [string]$Rec.UriStem -match '~\d' -and [string]$Rec.HttpMethod -in 'GET', '') { return 'Stage' }
+}
+# One row per client (and server) address: how many 206 responses had a short-name 404 within $Seconds.
+function Find-Iis2BleedPairs($Records, [int]$Seconds = 30) {
+    foreach ($g in @($Records | Where-Object { $_.TimestampUtc } | Group-Object { "$($_.ClientIp)|$($_.ServerIp)" })) {
+        $stage = @($g.Group | Where-Object { (Get-Iis2BleedRole $_) -eq 'Stage' })
+        if (-not $stage.Count) { continue }
+        $pairs = @(foreach ($r in $g.Group | Where-Object { (Get-Iis2BleedRole $_) -eq 'Range' }) {
+                foreach ($st in $stage) { if ([math]::Abs(($r.TimestampUtc - $st.TimestampUtc).TotalSeconds) -le $Seconds) { [pscustomobject]@{ Stage = $st; Range = $r }; break } }
+            })
+        if ($pairs.Count) { [pscustomobject]@{ ClientIp = $g.Group[0].ClientIp; Count = $pairs.Count; Stage = $pairs[0].Stage; Range = $pairs[0].Range } }
+    }
+}
 # Elastic: expect some 1316 failures right after a planned key rotation; investigate failures that go on beyond that.
 # shortcut: 24 hours stands in for Elastic's "expected session lifetime" (no number given); make it a parameter if sites need another value.
 $script:RotationGraceHours = 24
@@ -648,11 +736,17 @@ $Harvest = [ordered]@{
     'Execution check (set /a)'   = 'set\s+/a\s+"?\d{4}\s*\+\s*\d{4}(?!\d)'
     # Lupovis: an operator started its payload through WMI (parent WmiPrvSE.exe, not w3wp.exe), sized file shares with
     # robocopy /L /BYTES, read the proxy setting and made a 40 MB file to time uploads. Elastic: wmic process call create.
+    # SigmaHQ, Elastic, Microsoft (2022): IIS logging switched off, an IIS module or GAC assembly installed, app pool
+    # passwords or connection strings read out, IIS logs deleted (NEM-IIS-003). Admins do the last three too.
+    'IIS logging switched off'   = 'appcmd(\.exe)?"?\s.{0,400}dontLog"?\s*:\s*"?true\b|Set-WebConfigurationProperty.{0,400}httpLogging.{0,400}dontLog.{0,100}\$?true\b'
+    'IIS module or GAC install'  = 'appcmd(\.exe)?"?\s+(add|install)\s+module|New-Web(Global|Managed)Module|gacutil(\.exe)?"?\s+[/-]il?\b|EnterpriseServices\.Internal\.Publish'
+    'IIS credential dump'        = 'appcmd(\.exe)?"?\s+list\s+(apppools?|config|sites?|vdirs?)\b.{0,400}(/text:\*(\s|"|$)|/text:\S*(password|processModel|userName)|\s/config\b|connectionstring)|aspnet_regiis(\.exe)?"?\s+-pdf?\s+"?connectionStrings'
+    'IIS log deletion'           = '\b(del|erase|rm|rmdir|rd|Remove-Item|ri)\b.{0,400}\\(inetpub\\logs|LogFiles\\(W3SVC\d*|HTTPERR))\\|\\(inetpub\\logs|LogFiles\\(W3SVC\d*|HTTPERR))\\.{0,400}\|\s*(Remove-Item|ri|rm|del)\b'
     'Remote execution and egress checks' = 'wmic(\.exe)?"?\s+(/node:\S+\s+)?process\s+call\s+create|wmiclass.{0,20}Win32_Process.{0,20}\.Create\(|netsh(\.exe)?"?\s+winhttp\s+show\s+proxy|robocopy(\.exe)?\b.{0,400}\s/L\b.{0,400}/BYTES|fsutil(\.exe)?"?\s+file\s+createnew'
 }
 # These patterns run on every command on the host, so backup, monitoring and admin scripts match them too. High only when
 # the web server process started the command, or for the two categories that are never routine.
-$HarvestAlwaysHigh = @('ASP.NET machine keys', 'Credential dumping', 'Privilege escalation tools', 'Shadow copy / backup deletion')
+$HarvestAlwaysHigh = @('ASP.NET machine keys', 'Credential dumping', 'Privilege escalation tools', 'Shadow copy / backup deletion', 'IIS logging switched off')
 # Everyday administration when a person runs it: only context unless the web server process started it. Running
 # whoami or net user is never on its own a sign of compromise.
 $HarvestContextOnly = @('Domain discovery', 'Domain share access', 'Secret store search (Vault)', 'Azure Arc identity endpoint', 'Execution check (set /a)')
@@ -663,7 +757,10 @@ $HarvestRuleIds = @{
     'Secret store search (Vault)' = 'NEM-ARTEX-004'; 'Domain share access' = 'NEM-ARTEX-004'
     'Azure Arc identity endpoint' = 'NEM-ARTEX-004'; 'Privilege escalation tools' = 'NEM-ARTEX-004'
     'Shadow copy / backup deletion' = 'NEM-RANSOM-002'; 'Service / log / defence tampering' = 'NEM-RANSOM-002'
+    'IIS logging switched off' = 'NEM-IIS-003'; 'IIS module or GAC install' = 'NEM-IIS-003'; 'IIS credential dump' = 'NEM-IIS-003'; 'IIS log deletion' = 'NEM-IIS-003'
 }
+# Categories that are not about harvesting (the default evidence type of a "Harvest:" finding is data exfiltration).
+$HarvestEvidenceTypes = @{ 'IIS logging switched off' = 'PostExploitationActivity'; 'IIS module or GAC install' = 'Persistence'; 'IIS log deletion' = 'PostExploitationActivity' }
 # NEM-AV-001: Microsoft Defender names for this campaign (Microsoft Security blog, 2026-12-11) and for IIS module
 # backdoors and web shells (Microsoft, 2022-07-26; Splunk "IIS Components"). The class names are not NemesIIS attribution.
 function Get-DefenderNameRating([string]$Name) {
@@ -1247,10 +1344,11 @@ $script:ExploitRx = ('Unicode quotes / line separators', 'WinSxS or aspnet_webad
 # of these words (the tests run every rule sample through it). .Line holds the raw-line patterns and the scanner
 # User-Agents, compiled once. .Names is the set of staged file names (a set, not a regex: there can be thousands).
 $script:RxOpt = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant, Compiled'
-$script:RuleUrlRx = [regex]::new('[%(#<\\]|\.\.|/{4,}|[^\x00-\x7F]|response|winsxs|x86|amd64|wow64|x-nemesiis|x-marker', $RxOpt)
+$script:RuleUrlRx = [regex]::new('[%(#<\\]|\.\.|/{4,}|[^\x00-\x7F]|response|winsxs|x86|amd64|wow64|x-nemesiis|x-marker|~\d', $RxOpt)
 $script:LogPatternRx = [ordered]@{}
 foreach ($name in $LogPatterns.Keys) { $LogPatternRx[$name] = [regex]::new($LogPatterns[$name].Rx, $RxOpt) }
-$script:PrefilterLineRx = [regex[]](@($LogPatternRx.Values) + [regex]::new($ScannerUaRx, $RxOpt))
+# A 998 token keeps the 206 half of an IIS2Bleed pair (NEM-HTTP-009); the 404 half passes on the ~1 short name in the URL.
+$script:PrefilterLineRx = [regex[]](@($LogPatternRx.Values) + [regex]::new($ScannerUaRx, $RxOpt) + [regex]::new('\s998(\s|$)', $RxOpt))
 function Get-LogPrefilter([string[]]$StagedNames) {
     $names = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($n in $StagedNames) { if ($n) { [void]$names.Add($n) } }
@@ -1273,6 +1371,7 @@ function Invoke-IisLogScan {
     $pre = Get-LogPrefilter @($Staged | Where-Object { $_ } | ForEach-Object { [string]$_.Name })
     $patCount = @{}; $patHits = @{}; $stats = @{}; $noBytes = $false; $ruleHits = @{}; $ruleMeta = @{}; $notCorrelated = 0
     $suspicious = New-Object System.Collections.Generic.List[object]
+    $bleed = New-Object System.Collections.Generic.List[object]   # NEM-HTTP-009 halves, paired after the pass
     foreach ($lf in $Files) {
         $isErr = ($lf.Name -like 'httperr*')
         $records = if ($isErr) { ConvertFrom-HttpErrLogFile $lf.FullName $Since -Prefilter $pre } else { ConvertFrom-W3CLogFile $lf.FullName $Since -Prefilter $pre }
@@ -1305,6 +1404,7 @@ function Invoke-IisLogScan {
                 if ([string]$rec.BytesSent -eq '') { $noBytes = $true }
                 $site = [string]$rec.SiteId; $ruleRec = $rec
             }
+            if (-not $isErr -and $bleed.Count -lt 20000 -and (Get-Iis2BleedRole $rec)) { $bleed.Add($rec) }
             # (b) staged-file read-back (section 9e)
             if ($null -ne $pre.Names -and $status -eq '200' -and (Test-StagedRequest $pre.Names $stem)) {
                 Add-Finding 'Possible staged-file download' 'High' "$ip GET $stem (HTTP 200, $bytes bytes) $ts. A staged file was served over HTTP; confirm whether it held sensitive data." -EvidenceType PotentialDataExfiltration -Extra @{ SourceIP = $ip; SourceFile = (Split-Path $rec.SourceFile -Leaf); SourceLineNumber = $rec.LineNumber; HttpMethod = [string]$rec.HttpMethod; HttpStatus = $status; TimestampUTC = $ts }
@@ -1351,6 +1451,11 @@ function Invoke-IisLogScan {
             Add-Finding ("IIS rule {0}: {1}" -f $id, $m.Title) $m.Severity "$more more matching request(s) not listed (the report lists the first $MaxRuleFindings per rule)." -EvidenceType $m.EvidenceType -Confidence $m.Confidence -RuleId $id
         }
     }
+    foreach ($b in Find-Iis2BleedPairs $bleed) {
+        $st = $b.Stage; $rg = $b.Range
+        Add-Finding 'IIS rule NEM-HTTP-009: IIS2Bleed short-name 404 then 206 range read' 'Medium' ("{0}: {1} response(s) with HTTP 206 and Win32 status 998 within 30 s of a short-name 404, for example {2} 404 {3} and {4} 206 {5} ({6}:{7}). CVE-2026-145705 (HTTP.sys, not NemesIIS); it does not show that data leaked. Install the December Windows update." -f $b.ClientIp, $b.Count, $st.TimestampUtc.ToString('yyyy-MM-dd HH:mm:ss'), $st.UriStem, $rg.TimestampUtc.ToString('yyyy-MM-dd HH:mm:ss'), $rg.UriStem, (Split-Path $rg.SourceFile -Leaf), $rg.LineNumber) -EvidenceType ExploitationAttempt -Confidence Low -RuleId 'NEM-HTTP-009' -Extra @{ SourceIP = [string]$b.ClientIp; SourceFile = [string]$rg.SourceFile; SourceLineNumber = [string]$rg.LineNumber; HttpStatus = '206' }
+    }
+    if ($bleed.Count -ge 20000) { Add-Finding 'IIS rule NEM-HTTP-009: IIS2Bleed short-name 404 then 206 range read' 'Info' 'Only the first 20000 candidate requests were paired; a pair outside them can be missed.' }
     if ($notCorrelated) { Add-Finding 'Request correlation' 'Info' "Correlation used the first $MaxSuspicious suspicious requests; $notCorrelated more were left out of the correlation step only." }
     foreach ($name in $LogPatterns.Keys) {
         if (-not $patCount.ContainsKey($name)) { continue }
@@ -1645,9 +1750,11 @@ try { foreach ($u in Get-LocalUser -Name 'svc_iis*' -ErrorAction Stop) { Add-Fin
 try { foreach ($m in Get-LocalGroupMember -Group Administrators -ErrorAction Stop) { Add-Finding 'Local Administrators' 'Info' "$($m.Name) ($($m.ObjectClass))" } } catch {}
 
 # Defender exclusions: attackers exclude their own folder before downloading the payload (Acronis)
+$defExclusions = @()   # also checked against the compile folders in 9f (Microsoft workaround)
 $DefExclRx = 'netsvc|ProgramData\\pwsh\.exe|ProgramData\\\.k-|EdgeComponentStaging|\\Windows\\Temp|\\Users\\Public|\\AppData\\Local\\Temp'
 try {
     $mp = Get-MpPreference -ErrorAction Stop
+    $defExclusions = @($mp.ExclusionPath | Where-Object { $_ -and $_ -notmatch '^N/A' })
     foreach ($x in @($mp.ExclusionPath) + @($mp.ExclusionProcess)) {
         if (-not $x -or $x -match '^N/A') { continue }   # "N/A: Must be an administrator" when not elevated
         $sev = if ($x -match $DefExclRx) { 'High' } else { 'Info' }
@@ -1783,13 +1890,29 @@ $stageExt = '.zip', '.7z', '.rar', '.gz', '.cab', '.txt', '.bak', '.sql', '.csv'
 $staged = New-Object System.Collections.Generic.List[object]
 $webConfigs = New-Object System.Collections.Generic.List[string]
 $shAspx = New-Object System.Collections.Generic.List[object]   # NEM-ARTEX-003, rated after the event logs (srv.exe)
+$logOffNotes = New-Object System.Collections.Generic.List[string]   # IIS logging switched off (coverage)
+$linePragmaPages = New-Object System.Collections.Generic.List[string]   # LinePragmas="true" (Microsoft workaround, 9c)
 if (-not $OnlyIisLogs) {   # IIS config inspection + web-shell scan are host inspection
 if ($cfg) {
     foreach ($vd in $cfg.SelectNodes('//virtualDirectory')) { if ($vd.physicalPath) { $webRoots.Add([Environment]::ExpandEnvironmentVariables($vd.physicalPath)) } }
     # IIS-module persistence (Field Effect, SRA): native modules outside Windows / Program Files, or a config changed in the window
+    # Unsigned native modules too (SigmaHQ, Microsoft 2022): Windows' own modules are catalog-signed, which counts as signed.
     foreach ($gm in $cfg.SelectNodes('//globalModules/add')) {
         $img = [Environment]::ExpandEnvironmentVariables([string]$gm.image)
-        if ($img -and $img -notmatch ('^' + [regex]::Escape($env:SystemDrive) + '\\(Windows|Program Files)')) { Add-Finding 'IIS native module' 'Medium' "$($gm.name): $img" }
+        if (-not $img) { continue }
+        $why = @()
+        if ($img -notmatch ('^' + [regex]::Escape($env:SystemDrive) + '\\(Windows|Program Files)')) { $why += 'outside Windows and Program Files' }
+        if ((Test-Path -LiteralPath $img) -and (Get-AuthenticodeSignature -LiteralPath $img -ErrorAction SilentlyContinue).Status -ne 'Valid') { $why += 'not validly signed' }
+        if ($why) { Add-Finding 'IIS native module' 'Medium' "$($gm.name): $img ($($why -join ', '))" -RuleId 'NEM-IIS-001' }
+    }
+    foreach ($t in Get-IisConfigTampering (Get-Content -LiteralPath $ahc -Raw) ((Get-Item -LiteralPath $ahc).LastWriteTime -ge $Since)) {
+        Add-Finding $t.Check $t.Severity "$ahc : $($t.Detail)" -EvidenceType $(if ($t.Check -like '*switched off') { 'PostExploitationActivity' } else { 'Persistence' }) -RuleId 'NEM-IIS-001'
+        if ($t.Check -like '*switched off') { $logOffNotes.Add($t.Detail) }
+    }
+    # Field Effect: an app pool that runs as a named account keeps that account's password (encrypted) in this file.
+    foreach ($ap in $cfg.SelectNodes('//applicationPools/add[processModel/@userName]')) {
+        $u = [string]$ap.processModel.userName
+        if ($u) { Add-Finding 'App pool with a stored account' 'Info' "$($ap.name) runs as $u. IIS keeps this account's password (encrypted) in applicationHost.config: change it if this server shows a High finding." }
     }
     if ((Get-Item -LiteralPath $ahc).LastWriteTime -ge $Since) { Add-Finding 'IIS config changed' 'Medium' "$ahc modified $((Get-Item -LiteralPath $ahc).LastWriteTime): review new modules, handlers and machineKey entries" }
     $mk = (Select-String -LiteralPath $ahc -Pattern 'machineKey' -SimpleMatch -ErrorAction SilentlyContinue | Measure-Object).Count
@@ -1808,6 +1931,9 @@ foreach ($r in $webRoots) {
         if ($f.Name -eq 'sh.aspx') { $shAspx.Add($f) }
         elseif ($f.CreationTime -ge $Since -and $f.Extension -in $stageExt) { $staged.Add($f) }
         if ($f.Name -eq 'zz_probe.txt') { Add-Finding 'Write probe file' 'High' $f.FullName; continue }
+        # The directive is at the top of the page: the first 40 lines are enough.
+        if ($f.Extension -in '.aspx', '.ascx', '.master' -and $f.Length -lt 5MB -and $linePragmaPages.Count -lt 1000 -and
+            (Test-LinePragmasDirective ((Get-Content -LiteralPath $f.FullName -TotalCount 40 -ErrorAction SilentlyContinue) -join "`n"))) { $linePragmaPages.Add($f.FullName) }
         if ($f.Extension -notin '.aspx', '.ashx', '.asmx', '.asax', '.ascx', '.config', '.dll', '.cshtml') { continue }
         $new = ($f.CreationTime -ge $Since -or $f.LastWriteTime -ge $Since)
         if ($f.Name -match $WebShellNameRx) { Add-Finding 'Web shell name pattern' 'High' "$($f.FullName) (created $($f.CreationTime))"; continue }
@@ -1989,6 +2115,26 @@ foreach ($k in $keyReads | Select-Object -First 50) {
     Add-Finding 'ASP.NET key registry read (4663)' 'Medium' "$($k.Time) $(Split-Path $k.Process -Leaf) read $($k.Object)" -EvidenceType PostExploitationActivity -Confidence Moderate -RuleId 'NEM-AUDIT-003'
 }
 
+# NEM-IIS-002: IIS configuration changes (Microsoft-IIS-Configuration/Operational 29 and 50; the log is off by default) and
+# IIS modules that failed to load (Application 2282; Splunk: these stay until every module failure is resolved).
+$iisCommits = 0; $iisEvents = 0
+foreach ($e in Get-Evt -LogName 'Microsoft-IIS-Configuration/Operational' -Id 29, 50) {
+    if ($e.Id -eq 50) { $iisCommits++; continue }
+    $d = Get-EvtData $e
+    $r = Get-IisConfigEventRating $d
+    if ($r -and $iisEvents++ -lt 50) { Add-Finding "IIS config event: $($r.Label)" $r.Sev "$($e.TimeCreated) $($d['Configuration']) = '$($d['NewValue'])' at $($d['Path'])" -EvidenceType $(if ($r.Label -like '*logging*') { 'PostExploitationActivity' } else { 'Persistence' }) -RuleId 'NEM-IIS-002' }
+}
+if ($iisCommits) { Add-Finding 'IIS config event: changes committed' 'Info' "$iisCommits IIS configuration change(s) committed in the window (event 50). The event does not say what changed: compare applicationHost.config and web.config with a known-good copy." -RuleId 'NEM-IIS-002' }
+$modFail = @(Get-Evt -LogName 'Application' -Id 2282 | Where-Object { $_.ProviderName -match 'IIS|W3SVC' } | ForEach-Object {
+        $d = Get-EvtData $_
+        $dll = if ($d['ModuleDll']) { $d['ModuleDll'] } elseif ([string]$_.Message -match '([A-Za-z]:\\[^"''\r\n]*?\.dll)') { $Matches[1] } else { '?' }
+        [pscustomobject]@{ Dll = $dll; Time = $_.TimeCreated }
+    })
+foreach ($g in $modFail | Group-Object Dll | Select-Object -First 50) {
+    $t = @($g.Group | Sort-Object Time)
+    Add-Finding 'IIS module failed to load (2282)' 'Medium' "$($g.Count) event(s) for $($g.Name), $($t[0].Time) to $($t[-1].Time). A module that will not load can be a broken install, or a planted module." -EvidenceType Persistence -Confidence Low -RuleId 'NEM-IIS-002'
+}
+
 # ================================================================= 8. Live state
 Write-Section '8. Live processes, connections, DNS cache'
 $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
@@ -2078,10 +2224,11 @@ foreach ($cat in $Harvest.Keys) {
     $rid = [string]$HarvestRuleIds[$cat]
     if ($rid -eq 'NEM-ARTEX-004') { $note += ' Behaviour Microsoft described in ARTEX intrusions; not attribution.' }
     elseif ($rid -eq 'NEM-RANSOM-002') { $note += ' Ransomware preparation that 360 described for Weaxor; not attribution.' }
-    Add-Finding "Harvest: $cat" $sev "$($hits.Count) command(s). First seen $($hits[0].Time).$note" -RuleId $rid
+    $et = @{}; if ($HarvestEvidenceTypes.ContainsKey($cat)) { $et['EvidenceType'] = $HarvestEvidenceTypes[$cat] }
+    Add-Finding "Harvest: $cat" $sev "$($hits.Count) command(s). First seen $($hits[0].Time).$note" -RuleId $rid @et
     foreach ($h in $hits | Select-Object -First 5) {
         $t = $h.Text -replace '\s+', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) + '...' }
-        Add-Finding "Harvest: $cat" $sev "$($h.Time) [$($h.Src)] $t" -RuleId $rid
+        Add-Finding "Harvest: $cat" $sev "$($h.Time) [$($h.Src)] $t" -RuleId $rid @et
     }
 }
 
@@ -2093,8 +2240,24 @@ $cfgFiles += $webConfigs.ToArray()   # collected during the single web-root walk
 # shortcut: the key change is taken as the newest write to a config file with an explicit machineKey; a rotation of only the
 # auto-generated keys (registry) is not seen, so its 1316 failures stay Medium. Read the AutoGenKeys write time if that matters.
 $keyChangedAt = $null
+# Microsoft's workaround settings are exposure: Medium while the .NET fix is missing (or its state is unknown), Info after.
+$wsev = if ($buildOk -eq $true) { 'Info' } else { 'Medium' }
+$wnote = "Microsoft's interim workaround (4c) turns this off; it matters most while the .NET fix is missing."
+$noTf = New-Object System.Collections.Generic.List[string]
+$appRoots = @($webRoots | ForEach-Object { ([string]$_).TrimEnd('\') })
 foreach ($c in ($cfgFiles | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $c)) { continue }
+    $ctext = try { [IO.File]::ReadAllText($c) } catch { '' }
+    foreach ($g in Get-WorkaroundGaps $ctext ((Split-Path $c -Parent).TrimEnd('\') -in $appRoots)) {
+        if ($g -eq $NoTargetFrameworkGap) { $noTf.Add((Split-Path $c -Parent)); continue }
+        Add-Finding 'ASP.NET workaround not applied' $wsev "${c}: $g. $wnote" -EvidenceType Exposure
+    }
+    if ($c -in $webConfigs) {
+        foreach ($t in Get-IisConfigTampering $ctext ((Get-Item -LiteralPath $c).LastWriteTime -ge $Since)) {
+            Add-Finding $t.Check $t.Severity "$c : $($t.Detail)" -EvidenceType $(if ($t.Check -like '*switched off') { 'PostExploitationActivity' } else { 'Persistence' }) -RuleId 'NEM-IIS-001'
+            if ($t.Check -like '*switched off') { $logOffNotes.Add("$c : $($t.Detail)") }
+        }
+    }
     # Compatibility overrides that can switch off the December fix's protections (TrustedSec): an enabled one needs a look
     $ov = @(Select-String -LiteralPath $c -Pattern 'DoNotSanitizeCodeDomPragmaFileName|UseLegacySuspiciousPhysicalPathCheck' -ErrorAction SilentlyContinue)
     foreach ($o in $ov) { Add-Finding 'Compatibility override (may disable the fix)' 'Medium' "$c line $($o.LineNumber): $($o.Line.Trim())" }
@@ -2104,6 +2267,12 @@ foreach ($c in ($cfgFiles | Select-Object -Unique)) {
         $sev = if ($f.LastWriteTime -ge $Since) { 'High' } else { 'Medium' }   # changed in window = attacker may have planted own key
         Add-Finding 'Explicit machineKey' $sev "$c (modified $($f.LastWriteTime)) - rotate if server is compromised"
     }
+}
+if ($noTf.Count) { Add-Finding 'ASP.NET workaround not applied' 'Info' "$($noTf.Count) application root(s) without httpRuntime targetFramework, so legacy path handling stays on unless the switch is set to false: $(($noTf | Select-Object -First 10) -join '; ')" -EvidenceType Exposure }
+if ($linePragmaPages.Count) { Add-Finding 'ASP.NET workaround not applied' $wsev "$($linePragmaPages.Count) page(s) set LinePragmas=`"true`", for example $(($linePragmaPages | Select-Object -First 5) -join '; '). $wnote" -EvidenceType Exposure }
+foreach ($k in 'HKLM:\SOFTWARE\Microsoft\.NETFramework\AppContext', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\AppContext') {
+    $v = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).'Switch.System.IO.UseLegacyPathHandling'
+    if ([string]$v -eq 'true') { Add-Finding 'ASP.NET workaround not applied' $wsev "${k}: Switch.System.IO.UseLegacyPathHandling is true. $wnote" -EvidenceType Exposure }
 }
 $agk = 'HKLM:\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys'
 if (Test-Path $agk) {
@@ -2183,6 +2352,10 @@ $appWeb = New-Object System.Collections.Generic.List[object]   # App_Web_*.dll w
 $aspTmp = @(foreach ($fw in 'Framework64', 'Framework') { foreach ($v in 'v4.0.30319', 'v2.0.50727') { "$env:windir\Microsoft.NET\$fw\$v\Temporary ASP.NET Files" } }) + @(Get-CompilationTempDirs $cfgFiles)
 $aspTmp = @($aspTmp | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
 $appWebObservable = [bool]$aspTmp.Count
+foreach ($x in $defExclusions) {
+    $hit = @($aspTmp | Where-Object { Test-ExclusionCovers $x $_ })
+    if ($hit.Count) { Add-Finding 'Defender exclusion on the compile folder' 'Medium' "$x covers $($hit -join '; '). Microsoft: remove it, so Defender scans the code ASP.NET compiles there." -EvidenceType Exposure }
+}
 $cacheFiles = 0   # compiled page records and assemblies of any age, for the coverage table
 foreach ($tmp in $aspTmp) {
     foreach ($f in Get-ChildItem -LiteralPath $tmp -Recurse -File -Force -ErrorAction SilentlyContinue) {
@@ -2245,7 +2418,7 @@ $gapNotes = @($logNotes | Where-Object { Test-LogNoteIsGap $_ })
 if ($gapNotes.Count) { Set-Coverage 'Log traversal' 'Read failed' ($gapNotes -join '; ') }
 if ($script:LogReadIssues.Count) { Set-Coverage 'IIS log reading' 'Read failed' "$($script:LogReadIssues.Count) file(s) not read in full: $(($script:LogReadIssues | Select-Object -First 5) -join '; ')" }
 if ($OnlyIisLogs) {
-    foreach ($src in 'Security 4688 process events', 'Sysmon process telemetry', 'PowerShell 4104 logs', 'File auditing (4663)', 'Defender detection history', 'Temporary ASP.NET Files', 'IIS configuration', 'Registry (patch state, keys)') {
+    foreach ($src in 'Security 4688 process events', 'Sysmon process telemetry', 'PowerShell 4104 logs', 'IIS configuration log (29, 50)', 'File auditing (4663)', 'Defender detection history', 'Temporary ASP.NET Files', 'IIS configuration', 'Registry (patch state, keys)') {
         Set-Coverage $src 'Not available' 'skipped in -OnlyIisLogs mode'
     }
 } else {
@@ -2256,6 +2429,9 @@ if ($OnlyIisLogs) {
     Set-Coverage 'Security 4688 process events' $s.State $s.Detail
     $s = Get-LogState 'Microsoft-Windows-Sysmon/Operational' @(1, 3);  Set-Coverage 'Sysmon process telemetry' $s.State $s.Detail -Optional
     $s = Get-LogState 'Microsoft-Windows-PowerShell/Operational' 4104; Set-Coverage 'PowerShell 4104 logs' $s.State $s.Detail -Optional
+    $s = Get-LogState 'Microsoft-IIS-Configuration/Operational' @(29, 50)
+    Set-Coverage 'IIS configuration log (29, 50)' $s.State $(if ($s.State -eq 'Not configured') { 'off by default; wevtutil sl Microsoft-IIS-Configuration/Operational /e:true turns it on' } else { $s.Detail }) -Optional
+    if ($logOffNotes.Count) { Set-Coverage 'IIS request logging' 'Not configured' "switched off: $(($logOffNotes | Select-Object -First 5) -join '; ')" }
     # No 4663 at all: file and registry auditing is almost certainly not set up, which is common, so the 4663 rules were blind.
     $s = Get-LogState 'Security' 4663
     if ($s.State -eq 'No relevant events') { $s = [pscustomobject]@{ State = 'Not configured'; Detail = 'no 4663 events: file and registry auditing (SACLs) is probably not set up, so the 4663 rules could not run' } }

@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-12
+
+### Added
+- Microsoft's interim workaround (Security blog 2026-12-11, step 4c) as exposure checks. They are Medium while the .NET fix is missing or its state is unknown and Info once it is installed, and they count as Exposure, never as an indicator:
+  - `Switch.System.IO.UseLegacyPathHandling=true` in `<AppContextSwitchOverrides>` (`web.config`, `machine.config`, `aspnet.config`), in an `AppContext.SetSwitch:` app setting (Microsoft also writes it `Switch.System.[IO]...`), or under `HKLM\SOFTWARE\Microsoft\.NETFramework\AppContext` (and `WOW6432Node`).
+  - `<httpRuntime targetFramework>` below 4.6.2, unless the switch is set to false. Application roots without it get one Info summary. A `targetFramework` on `<compilation>` does not count.
+  - `urlLinePragmas="true"` on `<compilation>`, and `.aspx`, `.ascx` and `.master` pages whose directive sets `LinePragmas="true"` (the first 40 lines of each page are read).
+  - A Defender exclusion that covers `Temporary ASP.NET Files` or a site's own compile folder (wildcards and environment variables are expanded).
+- IIS configuration that hides requests or loads extra code (`NEM-IIS-001`; SigmaHQ, Elastic and Microsoft's 2022 posts on IIS modules), in `applicationHost.config` and every `web.config`:
+  - `httpLogging dontLog="true"`, and `logFile enabled="false"` on a site or in `siteDefaults`: Medium, High when the file changed in the window. The coverage table then shows `IIS request logging` as `Not configured`.
+  - A handler for image or static files (`*.png`, `*.jpg`, `*.css`, `*.js` and others) that runs code, and an ISAPI filter outside Windows: Medium.
+  - A managed module whose type is not `System.*` or `Microsoft.*`: Info, Medium when the file changed in the window.
+  - App pools that run as a named account: one Info row each with the pool and the account, never the password (Field Effect advises rotating these passwords; Elastic has a rule for reading them out).
+- IIS configuration events (`NEM-IIS-002`): `Microsoft-IIS-Configuration/Operational` event 29 for HTTP logging switched off (High), a module added that is not built in (Medium) or a module removed (Info), one Info count of event 50, and Application 2282 from IIS (a module that failed to load; Splunk) once per DLL (Medium / Low). The log is off by default; it is a new optional row in the coverage table.
+- IIS tampering commands (`NEM-IIS-003`) in 4688, Sysmon and 4104 text (SigmaHQ, Elastic, Microsoft 2022): HTTP logging switched off with `appcmd` or `Set-WebConfigurationProperty` (always High); an IIS module or GAC install (`appcmd add|install module`, `New-WebGlobalModule`, `gacutil /i`, `System.EnterpriseServices.Internal.Publish`); app pool passwords or connection strings read out (`appcmd list ... /text:*`, `/text:` with `password`, `processModel` or `userName`, `/config`, `aspnet_regiis -pdf connectionStrings`); IIS or HTTPERR logs deleted. The last three are High when `w3wp.exe` started them, Medium otherwise.
+- IIS2Bleed (CVE-2026-145705) attempts (`NEM-HTTP-009`, Elastic): a short-name request (such as `/WEB~1.CON`) answered 404 with Win32 status 0, and a 206 answer with Win32 status 998 from the same client within 30 seconds before or after. One row per client, Medium / Low, `ExploitationAttempt`. It does not show that data leaked, and it needs the `sc-win32-status` log field (on by default).
+
+### Changed
+- A native IIS module is also reported when it is not validly signed (Windows' own modules are catalog-signed, which counts as signed). The finding now carries `NEM-IIS-001`.
+- Docs: SOURCES.md no longer says the Huntress Sigma and YARA gists were not read (they were read for 2.4.0). Legacy path handling now follows Microsoft's workaround instead of being left out.
+
 ## [2.4.0] - 2026-12-12
 
 ### Added
