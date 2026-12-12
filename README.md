@@ -67,7 +67,9 @@ checked, and where the sources disagree is in [docs/SOURCES.md](docs/SOURCES.md)
 
 Optional, but strongly improves coverage if it was enabled **before** the attack:
 process creation auditing with command line (4688), Sysmon, PowerShell script block logging (4104),
-IIS `sc-bytes` logging field, Windows Firewall logging.
+IIS `sc-bytes` logging field, Windows Firewall logging, and file and registry auditing (4663) on the
+WinSxS folder, `Temporary ASP.NET Files` and `HKLM\SOFTWARE\Microsoft\ASP.NET`. Leave HTTPERR logging
+on (the default): many exploit attempts are only logged there.
 
 ## Usage
 
@@ -117,7 +119,8 @@ Findings are printed in colour and saved to
 `EvidenceType, Confidence, RuleId, TimestampUTC, SourceFile, SourceLineNumber, SourceIP, HttpMethod,
 HttpStatus, MatchedIndicators, CorrelationId, RecommendedAction`. `EvidenceType` separates exposure
 from an exploitation attempt from post-exploitation activity, and `Confidence` (Low/Moderate/High)
-rates the strength of the evidence, not the probability of compromise. `-Json` writes the same rows
+rates the strength of the evidence, not the probability of compromise. For a log read from inside a `.zip`,
+`SourceFile` is `<archive>.zip|<entry>`. `-Json` writes the same rows
 as a `.json` file beside the CSV. The detail and matched-indicator fields are **redacted on export**
 (machine keys, passwords, tokens including Vault tokens and `*_TOKEN=` variables, `net use` passwords,
 cookies, ViewState become a short hash reference), while the
@@ -152,17 +155,22 @@ Add `-ExitCode` and run the script with `powershell.exe -File` (not `Invoke-Comm
 An indicator outranks exposure, and exposure outranks a coverage gap. Without `-ExitCode` the exit code is unchanged.
 
 A coverage gap (exit code 3) is one of: the run was not elevated, there were no process-creation (4688) events in the
-window (process auditing is then off), no IIS log file was read, or a source that exists could not be read (access
-denied, a read error, a log file that could not be opened or was cut off at the record limit). A source that a healthy
-server may simply not have - Sysmon, Defender history when another antivirus is installed, HTTPERR files - is listed as
-`Not available` in the coverage table and does not change the exit code.
+window (process auditing is then off), no IIS log file was read, HTTPERR logging is switched off, or a source that
+exists could not be read (access denied, a read error, a log file or archive that could not be opened or was cut off at
+the record limit). HTTPERR logging switched off is also a Medium finding, so the exit code is then 1. A source that a
+healthy server may simply not have - Sysmon, Defender history when another antivirus is installed, HTTPERR files, an
+empty compile cache - is listed as `Not available` in the coverage table and does not change the exit code. No 4663
+events at all is listed as `Not configured` (file and registry auditing is not set up, which is common) and does not
+change the exit code either.
 
 The report never contains secret values, only which kind of secret was found and where.
 
 ## If there are High findings
 
-1. **Isolate** the server. Preserve IIS and HTTPERR logs, `C:\Windows\Temp`,
-   `Temporary ASP.NET Files` and suspicious files **before** changing anything.
+1. **Isolate** the server. Preserve IIS and HTTPERR logs (HTTPERR may be in the folder `ErrorLoggingDir`
+   names; keep old `.gz` and `.zip` logs too), `C:\Windows\Temp`, `Temporary ASP.NET Files`, any compile
+   folder a site sets with `<compilation tempDirectory>`, and suspicious files **before** changing anything.
+   Do not clear the compile cache first: an empty cache proves nothing.
 2. **Patch**: install the December 2026 .NET Framework update *and* the December Windows
    cumulative update (fixes the related HTTP.sys bug CVE-2026-145705, "IIS2Bleed", which can leak
    `web.config` including an explicit machine key). Restart.
@@ -204,7 +212,7 @@ The report never contains secret values, only which kind of secret was found and
   find. The loaded-module and `Temporary ASP.NET Files` checks are best-effort.
 - The 4663 rules (`NEM-AUDIT-*`) need file and registry auditing (SACLs) on WinSxS, `Temporary ASP.NET Files` and the
   ASP.NET key registry, set before the attack. Most servers have none; the coverage table then says `Not configured`.
-  The compile cache is cleared on recycle or redeploy, so an empty cache proves nothing.
+  The compile cache can be cleared (by a redeploy, an administrator or the attacker), so an empty cache proves nothing.
 - ViewState failures (1316) that all fall within 24 hours after the machine key last changed in a config file are Info.
   24 hours stands in for Elastic's "expected session lifetime", and a rotation of only the auto-generated keys (in the
   registry) is not seen.
@@ -256,6 +264,8 @@ Report vulnerabilities in this tool privately, as described in [SECURITY.md](SEC
 - Help Net Security: [Microsoft fixes NemesIIS](https://www.helpnetsecurity.com/2026/12/09/nemesiis-cve-2026-142748-december-2026-patch-tuesday/)
 - Microsoft Security Update Guide: CVE-2026-142748
 - CISA Known Exploited Vulnerabilities Catalog: CVE-2026-142748
+
+The full list of sources, and how each one was checked, is in [docs/SOURCES.md](docs/SOURCES.md).
 
 ## License
 

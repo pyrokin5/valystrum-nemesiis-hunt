@@ -159,6 +159,10 @@ beacon persistence.
   Arctic Wolf. It was not reproduced on a lab server.
 - The loaded-module, Temporary ASP.NET Files and IIS-module checks are best-effort. They can
   only find what still exists, and a memory-only implant leaves nothing for them to see.
+- The compile-cache (`NEM-CACHE-001`) and 4663 (`NEM-AUDIT-*`) checks follow Huntress's Sigma and
+  YARA rules and Elastic's published test results; they were not reproduced on a lab server. The
+  compile cache can be cleared, and the 4663 rules need file and registry auditing set up before
+  the attack.
 - Defender detection history and the private IOC file are the user's own data, not sources. Only the detection names in `NEM-AV-001` are matched; other detections are reported as Medium.
 - A clean report is not proof of a clean server. See the Limitations section of the
   [README](../README.md).
