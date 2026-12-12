@@ -51,10 +51,10 @@ machine keys.** Patch, then hunt.
 | 3 | Persistence | `WinComponent` / `WinUpdate` / `WinWatchdog` / `MicrosoftEdgeUpdateTask<hex>` tasks, Run keys (incl. app pool hives; `WinComponent`, `WinHealthMonitor`), Startup folders, new accounts (`svc_iis*`), Defender exclusions, Defender detections since `-Since` |
 | 4 | Dropped files | `winsvc.exe`, `svc.exe`, `gp.exe`, `p.ps1`, `s.b64`, `o_xxxxxx.txt`, `n<12 hex>.txt`, `nem_probe.txt`, `client_console.exe`, `PotatoRun.exe`, `WebGrease.Ext.dll`, Weaxor `.wxx` and other ransomware files (`.sorry`, `.tmpab`), … in Temp, ProgramData, `C:\Users\Public`; Weaxor `svchost.<random>.exe` in System32 (`NEM-RANSOM-001`) |
 | 5 | Web shells | `w<8 hex>.aspx`, `_vti_<6 hex>.aspx`, `svc_<6>.aspx`, `zz_probe.txt`, `sh.aspx` (rated with Office Web Apps roots and `srv.exe`, `NEM-ARTEX-003`), new/changed web files containing command-execution code or a web shell's reply fields (`x64proc=` and `x64os=`, `NEM-SHELL-001`), in every IIS site path; new native IIS modules |
-| 6 | IIS / HTTPERR logs | One structured streaming pass over each W3C and HTTPERR log: attacker IPs, Unicode quotes in the URL path (decoded/encoded/`?` form), WinSxS and `aspnet_webadmin` paths, `...` segments, probe paths and PoC markers, long URLs, VB source and cookieless URLs, plus the behavioural `NEM-HTTP-*` rules and, where a site logs them, the exploit and implant headers (`NEM-HTTP-008`), and a command in the `c` query parameter. Can run offline over collected logs with `-LogPath` |
-| 7 | Event logs | Commands spawned by `w3wp.exe` and by compilers (4688, Sysmon), PowerShell script blocks (4104), file audit (4663), cleared event logs and Defender switched off (`NEM-RANSOM-003`), SQL Server starting a shell or switching on `xp_cmdshell` (`NEM-SQL-001`). Host rules: AD discovery section labels (`NEM-AD-001`), ARTEX execution markers (`NEM-ARTEX-001`), the `w3wp.exe` -> `vbc.exe` -> `App_Web` -> command chain (`NEM-ARTEX-002`), RAT markers (`NEM-RAT-001`) |
+| 6 | IIS / HTTPERR logs | One structured streaming pass over each W3C and HTTPERR log: attacker IPs, Unicode quotes in the URL path (decoded/encoded/`?` form), WinSxS and `aspnet_webadmin` paths, `...` segments, probe paths and PoC markers, long URLs, VB source and cookieless URLs, plus the behavioural `NEM-HTTP-*` rules and, where a site logs them, the exploit and implant headers (`NEM-HTTP-008`), and a command in the `c` query parameter. Reads HTTPERR from the folder the registry names (and warns when HTTPERR logging is off), and `.gz` logs and the `.log` files inside a `.zip` in memory. Can run offline over collected logs with `-LogPath` |
+| 7 | Event logs | Commands spawned by `w3wp.exe` and by compilers (4688, Sysmon), PowerShell script blocks (4104), file and registry audit (4663: carrier read then compile `NEM-AUDIT-001`, compiler writes `NEM-AUDIT-002`, ASP.NET key registry reads `NEM-AUDIT-003`), cleared event logs and Defender switched off (`NEM-RANSOM-003`), SQL Server starting a shell or switching on `xp_cmdshell` (`NEM-SQL-001`). Host rules: AD discovery section labels (`NEM-AD-001`), ARTEX execution markers (`NEM-ARTEX-001`), the `w3wp.exe` -> `vbc.exe` -> `App_Web` -> command chain (`NEM-ARTEX-002`), RAT markers (`NEM-RAT-001`) |
 | 8 | Live state | Children of `w3wp.exe`, the `System.Web` build each worker has loaded, odd modules in `w3wp.exe`, connections to IoC IPs, DNS cache, hosts file |
-| 9 | Exfiltration & stolen keys | Key dump files, AD discovery output files (`o`, `e`), harvesting commands (incl. Vault searches, domain shares, the Azure Arc identity endpoint, potato tools: `NEM-ARTEX-004`; shadow copy deletion and service, log and defence tampering: `NEM-RANSOM-002`), machine keys to rotate, ViewState forgery (1316), the ASP.NET traversal error (1309), data returned to attacker IPs, staged files, outbound connections, BITS, exploit code or web-shell reply fields left in `Temporary ASP.NET Files`, compatibility overrides that disable the fix; related suspicious requests correlated into sequences (`NEM-CORR-001`) |
+| 9 | Exfiltration & stolen keys | Key dump files, AD discovery output files (`o`, `e`), harvesting commands (incl. Vault searches, domain shares, the Azure Arc identity endpoint, potato tools: `NEM-ARTEX-004`; shadow copy deletion and service, log and defence tampering: `NEM-RANSOM-002`), machine keys to rotate, ViewState forgery (1316, one row per source address), the ASP.NET traversal error (1309), data returned to attacker IPs, staged files, outbound connections, BITS, exploit code, the exploit's breakout in generated VB source or `.compiled` records (`NEM-CACHE-001`) or web-shell reply fields left in `Temporary ASP.NET Files` or a site's own compile folder, compatibility overrides that disable the fix; related suspicious requests correlated into sequences (`NEM-CORR-001`) |
 
 The full indicator list is in [docs/IOCS.md](docs/IOCS.md). **Where every indicator comes from, how it was
 checked, and where the sources disagree is in [docs/SOURCES.md](docs/SOURCES.md).**
@@ -67,7 +67,9 @@ checked, and where the sources disagree is in [docs/SOURCES.md](docs/SOURCES.md)
 
 Optional, but strongly improves coverage if it was enabled **before** the attack:
 process creation auditing with command line (4688), Sysmon, PowerShell script block logging (4104),
-IIS `sc-bytes` logging field, Windows Firewall logging.
+IIS `sc-bytes` logging field, Windows Firewall logging, and file and registry auditing (4663) on the
+WinSxS folder, `Temporary ASP.NET Files` and `HKLM\SOFTWARE\Microsoft\ASP.NET`. Leave HTTPERR logging
+on (the default): many exploit attempts are only logged there.
 
 ## Usage
 
@@ -99,7 +101,7 @@ paths are flagged.
 | `-PrivateIocFile` | none | Local JSON file with your own SHA-256 indicators, `{"sha256": ["<64 hex>", ...]}` |
 | `-CorrelationMinutes` | `15` | Window for grouping related suspicious requests from one IP (NEM-CORR-001) |
 | `-Json` | off | Also write a JSON report next to the CSV |
-| `-LogPath` | none | One or more folders of previously collected IIS/HTTPERR logs to analyse (offline; IIS not required) |
+| `-LogPath` | none | One or more folders of previously collected IIS/HTTPERR logs to analyse (offline; IIS not required). `.log`, `.gz` and `.zip` files are read |
 | `-OnlyIisLogs` | off | Run only the log-detection engine; skip all host inspection. Without `-LogPath` it still reads the IIS config, only to find each site's log folder |
 
 To run it on several servers:
@@ -117,7 +119,8 @@ Findings are printed in colour and saved to
 `EvidenceType, Confidence, RuleId, TimestampUTC, SourceFile, SourceLineNumber, SourceIP, HttpMethod,
 HttpStatus, MatchedIndicators, CorrelationId, RecommendedAction`. `EvidenceType` separates exposure
 from an exploitation attempt from post-exploitation activity, and `Confidence` (Low/Moderate/High)
-rates the strength of the evidence, not the probability of compromise. `-Json` writes the same rows
+rates the strength of the evidence, not the probability of compromise. For a log read from inside a `.zip`,
+`SourceFile` is `<archive>.zip|<entry>`. `-Json` writes the same rows
 as a `.json` file beside the CSV. The detail and matched-indicator fields are **redacted on export**
 (machine keys, passwords, tokens including Vault tokens and `*_TOKEN=` variables, `net use` passwords,
 cookies, ViewState become a short hash reference), while the
@@ -152,17 +155,22 @@ Add `-ExitCode` and run the script with `powershell.exe -File` (not `Invoke-Comm
 An indicator outranks exposure, and exposure outranks a coverage gap. Without `-ExitCode` the exit code is unchanged.
 
 A coverage gap (exit code 3) is one of: the run was not elevated, there were no process-creation (4688) events in the
-window (process auditing is then off), no IIS log file was read, or a source that exists could not be read (access
-denied, a read error, a log file that could not be opened or was cut off at the record limit). A source that a healthy
-server may simply not have - Sysmon, Defender history when another antivirus is installed, HTTPERR files - is listed as
-`Not available` in the coverage table and does not change the exit code.
+window (process auditing is then off), no IIS log file was read, HTTPERR logging is switched off, or a source that
+exists could not be read (access denied, a read error, a log file or archive that could not be opened or was cut off at
+the record limit). HTTPERR logging switched off is also a Medium finding, so the exit code is then 1. A source that a
+healthy server may simply not have - Sysmon, Defender history when another antivirus is installed, HTTPERR files, an
+empty compile cache - is listed as `Not available` in the coverage table and does not change the exit code. No 4663
+events at all is listed as `Not configured` (file and registry auditing is not set up, which is common) and does not
+change the exit code either.
 
 The report never contains secret values, only which kind of secret was found and where.
 
 ## If there are High findings
 
-1. **Isolate** the server. Preserve IIS and HTTPERR logs, `C:\Windows\Temp`,
-   `Temporary ASP.NET Files` and suspicious files **before** changing anything.
+1. **Isolate** the server. Preserve IIS and HTTPERR logs (HTTPERR may be in the folder `ErrorLoggingDir`
+   names; keep old `.gz` and `.zip` logs too), `C:\Windows\Temp`, `Temporary ASP.NET Files`, any compile
+   folder a site sets with `<compilation tempDirectory>`, and suspicious files **before** changing anything.
+   Do not clear the compile cache first: an empty cache proves nothing.
 2. **Patch**: install the December 2026 .NET Framework update *and* the December Windows
    cumulative update (fixes the related HTTP.sys bug CVE-2026-145705, "IIS2Bleed", which can leak
    `web.config` including an explicit machine key). Restart.
@@ -202,6 +210,12 @@ The report never contains secret values, only which kind of secret was found and
 - The tool skips its own PowerShell script blocks (4104) by comparing them with its own source. Blocks left by another version of the tool cannot be verified that way: they are counted in one Info line, not rated. A script that imitates the tool's marker words ends up in that line too, so review it if the tool was not run in that period.
 - Memory-only implants (for example a module injected into `w3wp.exe`) leave little for a script to
   find. The loaded-module and `Temporary ASP.NET Files` checks are best-effort.
+- The 4663 rules (`NEM-AUDIT-*`) need file and registry auditing (SACLs) on WinSxS, `Temporary ASP.NET Files` and the
+  ASP.NET key registry, set before the attack. Most servers have none; the coverage table then says `Not configured`.
+  The compile cache can be cleared (by a redeploy, an administrator or the attacker), so an empty cache proves nothing.
+- ViewState failures (1316) that all fall within 24 hours after the machine key last changed in a config file are Info.
+  24 hours stands in for Elastic's "expected session lifetime", and a rotation of only the auto-generated keys (in the
+  registry) is not seen.
 - Coverage states are classified from Windows error text, which is English-matched: on a localised
   Windows a denied event-log read may show as `Read failed` rather than `Access denied`. The failure
   is still recorded, never hidden. In `-OnlyIisLogs` mode the host sources are reported as
@@ -250,6 +264,8 @@ Report vulnerabilities in this tool privately, as described in [SECURITY.md](SEC
 - Help Net Security: [Microsoft fixes NemesIIS](https://www.helpnetsecurity.com/2026/12/09/nemesiis-cve-2026-142748-december-2026-patch-tuesday/)
 - Microsoft Security Update Guide: CVE-2026-142748
 - CISA Known Exploited Vulnerabilities Catalog: CVE-2026-142748
+
+The full list of sources, and how each one was checked, is in [docs/SOURCES.md](docs/SOURCES.md).
 
 ## License
 
