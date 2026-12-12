@@ -1,0 +1,91 @@
+name: Release
+
+# A pushed vX.Y.Z tag: test the tagged commit, then create a DRAFT release with the script, SHA256SUMS and a build
+# provenance attestation. A maintainer checks the draft and publishes it; immutable releases lock the tag and assets then.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    outputs:
+      tests: ${{ steps.pester.outputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag matches the script version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $v = [regex]::Escape($env:TAG.Substring(1))
+          if ((Get-Content ./src/Valystrum-NemesIIS-Hunt.ps1 -Raw) -notmatch "(?m)^\`$ScriptVersion = '$v'") { throw "$env:TAG does not match `$ScriptVersion" }
+
+      - name: IOC catalogue in sync
+        shell: powershell
+        run: |
+          ./tools/Sync-Iocs.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pester (PowerShell 7)
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force
+          Invoke-Pester ./tests -Output Detailed -CI
+
+      - name: Pester (Windows PowerShell 5.1)
+        id: pester
+        shell: powershell
+        run: |
+          Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
+          $c = New-PesterConfiguration
+          $c.Run.Path = './tests'
+          $c.Run.PassThru = $true
+          $c.Output.Verbosity = 'Detailed'
+          $r = Invoke-Pester -Configuration $c
+          if ($r.FailedCount -or -not $r.PassedCount) { exit 1 }
+          "tests=$($r.PassedCount)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # create the draft release
+      id-token: write          # sign the attestation
+      attestations: write      # store the attestation
+      artifact-metadata: write # storage record for the attested file
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build assets
+        run: |
+          mkdir dist
+          cp src/Valystrum-NemesIIS-Hunt.ps1 dist/
+          (cd dist && sha256sum Valystrum-NemesIIS-Hunt.ps1 > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/Valystrum-NemesIIS-Hunt.ps1
+
+      - name: Release notes
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          TESTS: ${{ needs.test.outputs.tests }}
+        run: ./tools/New-ReleaseNotes.ps1 -Version $env:TAG.Substring(1) -TestCount ([int]$env:TESTS) | Set-Content -LiteralPath dist/notes.md -NoNewline
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file dist/notes.md dist/Valystrum-NemesIIS-Hunt.ps1 dist/SHA256SUMS

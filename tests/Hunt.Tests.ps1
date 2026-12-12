@@ -2900,3 +2900,81 @@ Describe '2.5.0 version check' {
         $if.Clauses[0].Item1.Extent.Text | Should -Be '$CheckUpdate'
     }
 }
+
+
+Describe '2.6.0 Remediations exit code' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+        $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-RelaunchCommand' }, $true)
+        . ([scriptblock]::Create($f.Extent.Text))
+    }
+    It 'turns hunt code <Code> into <Want> under -RemediationsExitCode, and keeps it otherwise' -ForEach @(
+        @{ Code = 0; Want = 0 }, @{ Code = 1; Want = 1 }, @{ Code = 2; Want = 1 }, @{ Code = 3; Want = 1 }, @{ Code = 4; Want = 1 }
+    ) {
+        Get-ProcessExitCode $Code $true | Should -Be $Want
+        Get-ProcessExitCode $Code $false | Should -Be $Code
+    }
+    It 'passes the exit code of the 64-bit run on under -RemediationsExitCode' {
+        $c = Get-RelaunchCommand 'C:\s.ps1' 'C:\' ([ordered]@{ RemediationsExitCode = [switch]$true; SummaryOnly = [switch]$true })
+        $c | Should -Match '-RemediationsExitCode:\$true -SummaryOnly:\$true; exit \$LASTEXITCODE$'
+    }
+}
+
+Describe 'End to end: offline IIS log run' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:E2E = Join-Path ([IO.Path]::GetTempPath()) ('vnh-e2e-' + [guid]::NewGuid().ToString('N'))
+        $logs = Join-Path $E2E 'logs'
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            '#Software: Microsoft Internet Information Services 10.0'
+            '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) sc-status sc-substatus sc-win32-status sc-bytes time-taken'
+            '2026-12-09 10:00:01 10.0.0.5 POST /default.aspx - 443 - 38.107.226.234 curl 200 0 0 5120 12'
+            '2026-12-09 10:01:00 10.0.0.5 GET /index.html - 443 - 192.0.2.10 Mozilla 200 0 0 300 2'
+        ) | Set-Content -LiteralPath (Join-Path $logs 'u_ex261209.log') -Encoding Ascii
+        # Windows PowerShell 5.1 is the runtime the script is written for, also when Pester runs in PowerShell 7
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        function Invoke-Hunt([string]$Name, [string[]]$Extra) {
+            $out = Join-Path $E2E $Name
+            $lines = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $ScriptPath -OnlyIisLogs -LogPath $logs -OutDir $out @Extra 2>$null)
+            [pscustomobject]@{ Lines = $lines; Code = $LASTEXITCODE; Out = $out }
+        }
+        $script:Quiet = Invoke-Hunt 'quiet' @('-SummaryOnly', '-ExitCode', '-JsonLines')
+        $script:Remed = Invoke-Hunt 'remed' @('-SummaryOnly', '-RemediationsExitCode')
+        $script:Loud = Invoke-Hunt 'loud' @('-ExitCode')
+    }
+    AfterAll { Remove-Item -LiteralPath $E2E -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'writes only the summary line to standard output under -SummaryOnly' {
+        $Quiet.Lines.Count | Should -Be 1
+        $s = $Quiet.Lines[0] | ConvertFrom-Json
+        $s.verdict | Should -Be 'High'
+        $Quiet.Code | Should -Be $s.exitCode
+    }
+    It 'still writes the CSV and JSON Lines reports under -SummaryOnly' {
+        @(Get-ChildItem -LiteralPath $Quiet.Out -Filter '*.csv').Count | Should -Be 1
+        @(Get-ChildItem -LiteralPath $Quiet.Out -Filter '*.jsonl').Count | Should -Be 1
+    }
+    It 'exits with 1 for a finding under -RemediationsExitCode, while the summary keeps the detailed code' {
+        $Remed.Lines.Count | Should -Be 1
+        ($Remed.Lines[0] | ConvertFrom-Json).exitCode | Should -Be 2
+        $Remed.Code | Should -Be 1
+    }
+    It 'prints the console report without -SummaryOnly, with the summary as the last line' {
+        $Loud.Lines.Count | Should -BeGreaterThan 10
+        ($Loud.Lines[-1] | ConvertFrom-Json).exitCode | Should -Be $Loud.Code
+    }
+}
+
+Describe 'Repository files' {
+    It 'keeps every PowerShell file ASCII (Windows PowerShell 5.1 reads a file without a BOM as ANSI)' {
+        $latin1 = [Text.Encoding]::GetEncoding(28591)
+        $bad = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Recurse -File |
+                Where-Object { $_.Extension -in '.ps1', '.psd1', '.psm1' -and [IO.File]::ReadAllText($_.FullName, $latin1) -match '[^\x00-\x7F]' })
+        $bad.Name | Should -BeNullOrEmpty
+    }
+    It 'gives CITATION.cff the version of the script' {
+        $Source -match '(?m)^\$ScriptVersion = ''(\d+\.\d+\.\d+)''' | Should -BeTrue
+        $v = [regex]::Escape($Matches[1])
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\CITATION.cff') -Raw) | Should -Match "(?m)^version: ""?$v""?\s*$"
+    }
+}

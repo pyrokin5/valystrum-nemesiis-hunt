@@ -1,0 +1,73 @@
+name: False positive
+description: A finding that turned out not to be malicious on your server
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Copy the columns below from the report row. Do not paste whole reports, secrets, customer host names or
+        IPs: replace them with placeholders. Until it is fixed, `-ExcludeRule <RuleId>` leaves a rule out of the
+        report (the report still counts what it suppressed).
+  - type: input
+    id: version
+    attributes:
+      label: Script version
+      placeholder: "2.6.0"
+    validations:
+      required: true
+  - type: input
+    id: check
+    attributes:
+      label: Check
+      description: The Check column.
+      placeholder: "IIS log: Encoded smart quotes"
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: RuleId
+      description: The RuleId column; leave it empty when the row has none.
+      placeholder: "NEM-HTTP-005"
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: [High, Medium, Info]
+    validations:
+      required: true
+  - type: dropdown
+    id: confidence
+    attributes:
+      label: Confidence
+      options: [High, Moderate, Low, Empty]
+    validations:
+      required: true
+  - type: dropdown
+    id: evidence
+    attributes:
+      label: EvidenceType
+      options:
+        - ExploitationAttempt
+        - PotentialExecutionArtifact
+        - PostExploitationActivity
+        - Persistence
+        - PotentialDataExfiltration
+        - ConfirmedArtifact
+        - Exposure
+        - CoverageGap
+        - Context
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is not malicious
+      description: What the matched item really is (a product, an admin task, a scanner you run), and the Detail text with placeholders.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Windows and PowerShell version
+      placeholder: "Windows Server 2019, PowerShell 5.1"
