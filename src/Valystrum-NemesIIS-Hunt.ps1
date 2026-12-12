@@ -13,6 +13,7 @@
     Step 9 checks for data exfiltration and stolen ASP.NET machine keys / secrets.
 
     The script changes NOTHING on the system. Its only writes are the report files in -OutDir.
+    It makes no network connection, unless -CheckUpdate is given.
 
 .PARAMETER Since
     Start of the hunt window. Default 2026-12-08 (patch release; exploitation began Dec 9).
@@ -34,6 +35,11 @@
 .PARAMETER ExcludeRule
     Rule IDs to leave out of the report, for example NEM-HTTP-005 when one rule is known noise on this server. The report
     still says how many findings each excluded rule suppressed, and how many of them were High. The exit code ignores them.
+
+.PARAMETER CheckUpdate
+    Ask GitHub for the latest release and report whether this copy is up to date. This is the only network connection
+    the script makes, and only with this switch: the request carries a User-Agent with the script's version, and GitHub
+    sees the server's IP address. When GitHub cannot be reached the report says so; the exit code never changes.
 
 .PARAMETER MaxMinutes
     Run-time budget in minutes for tools that stop a script after a fixed time (0 = no limit). Steps that would start after
@@ -73,7 +79,8 @@ param(
     [switch]$OnlyIisLogs,
     [switch]$JsonLines,
     [ValidatePattern('^NEM-[A-Z0-9]+-\d{3}$')][string[]]$ExcludeRule,
-    [ValidateRange(0, 1440)][int]$MaxMinutes = 0
+    [ValidateRange(0, 1440)][int]$MaxMinutes = 0,
+    [switch]$CheckUpdate
 )
 
 $ErrorActionPreference = 'Continue'
@@ -488,13 +495,14 @@ function New-RunInfo([string]$Version, [string]$RunId, [datetime]$Start, [dateti
         HuntSinceUTC = (ConvertTo-UtcText $Since); CatalogueAsOf = $CatalogueAsOf }
 }
 # The run's outcome for fleet tools. exitCode is the code -ExitCode sets, also when it is not used.
-function Get-RunSummary($Counts, $Gaps, [bool]$Partial, $Excluded, $Run, [string]$Report) {
+function Get-RunSummary($Counts, $Gaps, [bool]$Partial, $Excluded, $Run, [string]$Report, [string]$LatestVersion) {
     $code = Get-HuntExitCode $Counts (@($Gaps).Count -gt 0)
     [ordered]@{
         verdict = switch ($code) { 2 { 'High' } 1 { 'Medium' } 4 { 'Exposure' } 3 { 'CoverageGap' } default { 'NoIndicators' } }
         exitCode = $code; high = [int]$Counts.High; medium = [int]$Counts.Medium; exposure = [int]$Counts.Exposure
         gaps = @($Gaps).Count; partial = $Partial; excludedRules = @($Excluded)
-        host = $env:COMPUTERNAME; version = $Run.ToolVersion; runId = $Run.RunId; report = $Report
+        host = $env:COMPUTERNAME; version = $Run.ToolVersion; latestVersion = $(if ($LatestVersion) { $LatestVersion } else { $null })
+        runId = $Run.RunId; report = $Report
     }
 }
 # One line of JSON within $Max characters (N-able accepts 1,000 characters of output, Intune Remediations 2,048). Verdict and counts come first; when the line
@@ -524,6 +532,44 @@ function Write-JsonLinesReport([string]$Path, $Rows, $Summary, $GapNames) {
     [void]$sb.Append((ConvertTo-Json -InputObject $o -Compress -Depth 3)).Append("`n")
     [IO.File]::WriteAllText($Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
 }
+# -CheckUpdate: the latest GitHub release (the most recent one that is not a draft or pre-release). This is the script's
+# only network connection. The reply is not trusted: only a tag that parses as a version is used, and the link shown is fixed.
+$script:ReleaseApi = 'https://api.github.com/repos/valystrum/Valystrum-NemesIIS-Hunt/releases/latest'
+$script:ReleasesUrl = 'https://github.com/valystrum/Valystrum-NemesIIS-Hunt/releases/latest'
+function Compare-HuntVersion([string]$Current, [string]$LatestTag) {
+    $c = $null; $l = $null
+    if (-not [version]::TryParse($Current, [ref]$c) -or -not [version]::TryParse(($LatestTag -replace '^v', ''), [ref]$l)) { return 'Unknown' }
+    if ($l -gt $c) { 'UpdateAvailable' } elseif ($l -eq $c) { 'UpToDate' } else { 'Newer' }
+}
+function Get-LatestRelease([string]$Version, [int]$TimeoutSec = 10) {
+    try {
+        # Windows PowerShell 5.1 may not offer TLS 1.2 by default, and GitHub requires it.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r = Invoke-RestMethod -Uri $script:ReleaseApi -Headers @{ 'User-Agent' = "Valystrum-NemesIIS-Hunt/$Version"; Accept = 'application/vnd.github+json' } -TimeoutSec $TimeoutSec -UseBasicParsing -ErrorAction Stop
+        [pscustomobject]@{ Tag = [string]$r.tag_name; Error = '' }
+    } catch { [pscustomobject]@{ Tag = ''; Error = $_.Exception.GetBaseException().Message } }
+}
+function Get-VersionCheck([string]$Current, $Release) {
+    $state = if ($Release.Error) { 'Unknown' } else { Compare-HuntVersion $Current $Release.Tag }
+    $latest = if ($state -ne 'Unknown') { $Release.Tag -replace '^v', '' } else { '' }
+    $why = if ($Release.Error) { [string]$Release.Error } else { 'the reply had no version number' }
+    if ($why.Length -gt 150) { $why = $why.Substring(0, 150) + '...' }
+    $text = switch ($state) {
+        'UpdateAvailable' { "Version $latest is available; this is $Current. Get it from $script:ReleasesUrl" }
+        'UpToDate'        { "$Current is the latest release." }
+        'Newer'           { "$Current is newer than the latest release ($latest)." }
+        default           { "Could not check for a newer version ($why). See $script:ReleasesUrl" }
+    }
+    [pscustomobject]@{ State = $state; Latest = $latest; Text = $text }
+}
+# Without any network access: how old the built-in indicator lists are ($CatalogueAsOf), -1 when the date is unknown.
+function Get-CatalogueAgeDays([string]$AsOf, [datetime]$Now) {
+    $d = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($AsOf, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { return -1 }
+    [int][Math]::Floor(($Now.Date - $d).TotalDays)
+}
+# Older than 14 days, unless -CheckUpdate just showed that no newer release exists.
+function Test-CatalogueStale([int]$AgeDays, [string]$UpdateState) { $AgeDays -gt 14 -and $UpdateState -notin 'UpToDate', 'Newer' }
 # Private SHA-256 indicators from a local JSON file (idea from PR #4). Fails loudly: silently ignoring a bad file would give false assurance.
 function Read-PrivateIocFile([string]$Path) {
     if ($Path -match '^(\\\\|[A-Za-z][A-Za-z0-9+.-]+://)') { throw 'PrivateIocFile must be a local path, not a network share or a URL.' }
@@ -1748,6 +1794,14 @@ Write-Host "Valystrum NemesIIS Hunt v$ScriptVersion - Copyright (c) 2026 Valystr
 Write-Host "NemesIIS (CVE-2026-142748) hunt on $env:COMPUTERNAME - window $($Since.ToString('yyyy-MM-dd')) to now" -ForegroundColor Cyan
 if ($MaxMinutes) { $script:BudgetMs = [Math]::Max(30, $MaxMinutes * 60 - 30) * 1000 }   # 30 s kept back to write the report
 foreach ($r in $ExcludeRule) { $script:ExcludedRules[$r.ToUpperInvariant()] = @{ High = 0; Medium = 0; Info = 0 } }
+$versionCheck = $null
+if ($CheckUpdate) {
+    $versionCheck = Get-VersionCheck $ScriptVersion (Get-LatestRelease $ScriptVersion)
+    Add-Finding 'Version check' 'Info' $versionCheck.Text -EvidenceType Context
+}
+$catalogueAge = Get-CatalogueAgeDays $CatalogueAsOf (Get-Date)
+$catalogueStale = Test-CatalogueStale $catalogueAge $versionCheck.State
+if ($catalogueStale) { Add-Finding 'Indicator lists out of date' 'Info' "The built-in indicator lists were last checked on $CatalogueAsOf, $catalogueAge days ago: newer indicators may have been published. Check for a newer version: $script:ReleasesUrl" -EvidenceType Context }
 if ($PrivateIocFile) {
     $privateHashes = @(Read-PrivateIocFile $PrivateIocFile)
     foreach ($h in $privateHashes) { $IocHashes[$h] = 'private indicator' }
@@ -2668,7 +2722,9 @@ EXPOSURE: this server is not fully patched, or a setting can disable the fix. Th
      patching does NOT invalidate stolen keys.
 '@ -ForegroundColor Yellow
 }
-$summary = Get-RunSummary -Counts $cnt -Gaps $gaps -Partial ($script:BudgetSteps.Count -gt 0) -Excluded @($script:ExcludedRules.Keys | Sort-Object) -Run $runInfo -Report $csv
+if ($versionCheck.State -eq 'UpdateAvailable') { Write-Host "A newer version of this script is available: $($versionCheck.Latest). $script:ReleasesUrl" -ForegroundColor Yellow }
+elseif ($catalogueStale) { Write-Host "The built-in indicator lists are $catalogueAge days old ($CatalogueAsOf): check for a newer version. $script:ReleasesUrl" -ForegroundColor Yellow }
+$summary = Get-RunSummary -Counts $cnt -Gaps $gaps -Partial ($script:BudgetSteps.Count -gt 0) -Excluded @($script:ExcludedRules.Keys | Sort-Object) -Run $runInfo -Report $csv -LatestVersion $versionCheck.Latest
 if ($JsonLines) {
     $jsonlPath = [IO.Path]::ChangeExtension($csv, '.jsonl')
     Write-JsonLinesReport -Path $jsonlPath -Rows (Get-ReportRows $Findings $false $runInfo) -Summary $summary -GapNames $gaps

@@ -4,7 +4,7 @@ This page lists every source behind the indicators and checks in this repository
 one is used, and the rules for trusting it. Nothing here was taken from memory or from a
 single summary: each page or file was downloaded and compared with the script.
 
-**Last verified: 2026-12-12 (seventh pass, release 2.5.0):** for the fleet options, Microsoft Learn's pages on Intune platform scripts and Remediations, ConfigMgr Run Scripts and Defender Live Response (portal and API), Velociraptor's pages on hunting and resource limits, N-able's script FAQ and the JSON Lines format were read on 2026-12-12. No indicator changes.
+**Last verified: 2026-12-12 (seventh pass, release 2.5.0):** for the fleet options, Microsoft Learn's pages on Intune platform scripts and Remediations, ConfigMgr Run Scripts and Defender Live Response (portal and API), Velociraptor's pages on hunting and resource limits, N-able's script FAQ, the JSON Lines format and GitHub's REST API pages on releases and rate limits were read on 2026-12-12. No indicator changes.
 
 **Last verified: 2026-12-12 (sixth pass, release 2.4.1):** for the workaround, IIS configuration and IIS2Bleed checks, Microsoft's Security blog of 2026-12-11 (workaround 4c), its 2022 posts on IIS modules, five SigmaHQ rules, two Elastic prebuilt rules, Elastic's IIS2Bleed detection and Splunk's 2282 detection were read on 2026-12-12. No new indicator values.
 
@@ -113,7 +113,7 @@ beacon persistence.
 
 ## Deployment tools and output formats (fleet options)
 
-These pages set the limits behind `-MaxMinutes`, the summary line, `-JsonLines` and the 64-bit restart. They hold no indicators.
+These pages set the limits behind `-MaxMinutes`, the summary line, `-JsonLines`, the 64-bit restart and `-CheckUpdate`. They hold no indicators.
 
 | Source | Used for |
 |---|---|
@@ -123,6 +123,8 @@ These pages set the limits behind `-MaxMinutes`, the summary line, `-JsonLines` 
 | [Microsoft Learn: Defender live response](https://learn.microsoft.com/en-us/defender-endpoint/live-response) and [its API](https://learn.microsoft.com/en-us/defender-endpoint/api/run-live-response) | Commands have a 10-minute limit (getfile, findfile and run 30 minutes in the portal); the API's RunScript times out after 10 minutes |
 | [Velociraptor: hunting](https://docs.velociraptor.app/docs/hunting/) and [resource limits](https://docs.velociraptor.app/docs/artifacts/resources/) | A collection times out after 600 seconds by default; offline collections have no timeout by default |
 | [N-able N-sight: script FAQs](https://documentation.n-able.com/remote-management/userguide/Content/faqs3.htm) | Standard output is shown up to 255 characters and script output is accepted up to 1,000 characters: the summary line's limit |
+| [GitHub REST API: get the latest release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) | The most recent release that is not a draft or pre-release; works without a login for a public repository: `-CheckUpdate` |
+| [GitHub REST API: rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) | 60 requests an hour per IP address without a login: why the README says to check from one machine for a fleet |
 | [JSON Lines](https://jsonlines.org/) | UTF-8, one JSON value per line, `\n` as the line end, a newline after the last line recommended |
 
 ## What was checked in 1.1.0

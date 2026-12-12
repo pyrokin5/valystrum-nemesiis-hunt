@@ -1593,10 +1593,13 @@ Describe 'Safety: read-only, offline, bounded regexes' {
         $script:Commands = @($Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
         $script:CommandNames = @($Commands | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ } | Sort-Object -Unique)
     }
-    It 'calls no network command' {
-        foreach ($c in 'Invoke-WebRequest', 'Invoke-RestMethod', 'iwr', 'irm', 'curl', 'wget', 'Test-NetConnection', 'Test-Connection', 'Resolve-DnsName', 'Start-BitsTransfer', 'Send-MailMessage', 'Invoke-Command', 'New-PSSession', 'Enter-PSSession') {
-            $CommandNames | Should -Not -Contain $c
-        }
+    It 'calls no network command, except the opt-in -CheckUpdate lookup' {
+        $net = 'Invoke-WebRequest', 'Invoke-RestMethod', 'iwr', 'irm', 'curl', 'wget', 'Test-NetConnection', 'Test-Connection', 'Resolve-DnsName', 'Start-BitsTransfer', 'Send-MailMessage', 'Invoke-Command', 'New-PSSession', 'Enter-PSSession'
+        $hits = @($Commands | Where-Object { $_.GetCommandName() -in $net })
+        $hits.Count | Should -Be 1
+        $hits[0].GetCommandName() | Should -Be 'Invoke-RestMethod'
+        $fn = $hits[0].Parent; while ($fn -and $fn -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $fn.Parent }
+        $fn.Name | Should -Be 'Get-LatestRelease'   # called only under if ($CheckUpdate): see the 2.5.0 version check tests
     }
     It 'creates no network client type' {
         $types = @($Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -or $n -is [System.Management.Automation.Language.TypeConstraintAst] }, $true) | ForEach-Object { $_.TypeName.FullName })
@@ -2747,14 +2750,15 @@ Describe '2.5.0 fleet output and run control' {
         It 'round-trips the parameters through a real child PowerShell' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
             $dir = Join-Path $TestDrive 'relaunch'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
             $stub = Join-Path $dir "stub o'brien.ps1"
-            $body = $Ast250.ParamBlock.Extent.Text + "`n" + '[pscustomobject]@{ Since = $Since.ToString(''o''); LogPath = @($LogPath); Json = [bool]$Json; ExcludeRule = @($ExcludeRule); MaxMinutes = $MaxMinutes; OutDir = $OutDir; Cwd = (Get-Location).Path } | ConvertTo-Json -Compress' + "`nif (`$ExitCode) { exit 7 }`n"
+            $body = $Ast250.ParamBlock.Extent.Text + "`n" + '[pscustomobject]@{ SinceTicks = $Since.Ticks; SinceKind = [string]$Since.Kind; LogPath = @($LogPath); Json = [bool]$Json; ExcludeRule = @($ExcludeRule); MaxMinutes = $MaxMinutes; OutDir = $OutDir; Cwd = (Get-Location).Path } | ConvertTo-Json -Compress' + "`nif (`$ExitCode) { exit 7 }`n"
             [IO.File]::WriteAllText($stub, $body)
             $b = [ordered]@{ Since = [datetime]'2026-12-01T10:00:00'; LogPath = @('C:\l 1', "C:\l'2"); Json = [switch]$true; ExcludeRule = @('NEM-HTTP-005'); MaxMinutes = 8; OutDir = "C:\out 'x'"; ExitCode = [switch]$true }
             $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-RelaunchCommand $stub $dir $b)))
             $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc
             $LASTEXITCODE | Should -Be 7
             $o = ($out | Select-Object -Last 1) | ConvertFrom-Json
-            $o.Since | Should -Be '2026-12-01T10:00:00.0000000'
+            $o.SinceTicks | Should -Be ([datetime]'2026-12-01T10:00:00').Ticks
+            $o.SinceKind | Should -Be 'Unspecified'
             @($o.LogPath) | Should -Be @('C:\l 1', "C:\l'2")
             $o.Json | Should -BeTrue
             @($o.ExcludeRule) | Should -Be @('NEM-HTTP-005')
@@ -2808,5 +2812,91 @@ Describe '2.5.0 fleet output and run control' {
             $rows.Source | Should -Not -Contain 'Temporary ASP.NET Files'
             ($rows | Where-Object Source -eq 'IIS W3C logs').Detail | Should -Match 'MaxMinutes'
         }
+    }
+}
+
+Describe '2.5.0 version check' {
+    It 'compares <Current> with the release tag <Tag>: <State>' -ForEach @(
+        @{ Current = '2.5.0'; Tag = 'v2.6.0'; State = 'UpdateAvailable' }
+        @{ Current = '2.5.0'; Tag = 'v2.10.0'; State = 'UpdateAvailable' }
+        @{ Current = '2.5.0'; Tag = 'v2.5.0'; State = 'UpToDate' }
+        @{ Current = '2.5.0'; Tag = '2.5.0'; State = 'UpToDate' }
+        @{ Current = '2.5.0'; Tag = 'v2.4.1'; State = 'Newer' }
+        @{ Current = '2.5.0'; Tag = 'latest'; State = 'Unknown' }
+        @{ Current = '2.5.0'; Tag = 'v9.9.9; x'; State = 'Unknown' }
+        @{ Current = '2.5.0'; Tag = ''; State = 'Unknown' }
+    ) {
+        Compare-HuntVersion $Current $Tag | Should -Be $State
+    }
+    It 'asks the GitHub releases API once, with a timeout and no more than a User-Agent and Accept header' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v2.6.0'; html_url = 'https://evil.example/' } }
+        $r = Get-LatestRelease '2.5.0'
+        $r.Tag | Should -Be 'v2.6.0'
+        $r.Error | Should -BeNullOrEmpty
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq 'https://api.github.com/repos/valystrum/Valystrum-NemesIIS-Hunt/releases/latest' -and $TimeoutSec -eq 10 -and
+            $Headers['User-Agent'] -eq 'Valystrum-NemesIIS-Hunt/2.5.0' -and @($Headers.Keys).Count -eq 2 }
+    }
+    It 'returns the error instead of failing when GitHub cannot be reached' {
+        Mock Invoke-RestMethod { throw 'The remote name could not be resolved' }
+        $r = Get-LatestRelease '2.5.0'
+        $r.Tag | Should -BeNullOrEmpty
+        $r.Error | Should -Match 'could not be resolved'
+    }
+    It 'reports the result in words, with the fixed releases link and never one from the reply' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v2.6.0'; html_url = 'https://evil.example/' } }
+        $c = Get-VersionCheck '2.5.0' (Get-LatestRelease '2.5.0')
+        $c.State | Should -Be 'UpdateAvailable'
+        $c.Latest | Should -Be '2.6.0'
+        $c.Text | Should -Match '2\.6\.0 is available'
+        $c.Text | Should -Match 'https://github\.com/valystrum/Valystrum-NemesIIS-Hunt/releases/latest'
+        $c.Text | Should -Not -Match 'evil'
+        (Get-VersionCheck '2.5.0' ([pscustomobject]@{ Tag = 'v2.5.0'; Error = '' })).Text | Should -Match 'latest release'
+        $u = Get-VersionCheck '2.5.0' ([pscustomobject]@{ Tag = ''; Error = ('timed out ' * 60) })
+        $u.State | Should -Be 'Unknown'
+        $u.Latest | Should -BeNullOrEmpty
+        $u.Text | Should -Match '^Could not check for a newer version'
+        $u.Text.Length | Should -BeLessThan 300
+    }
+    It 'counts the age of the indicator lists in days' {
+        Get-CatalogueAgeDays '2026-12-01' ([datetime]'2026-12-16 09:00') | Should -Be 15
+        Get-CatalogueAgeDays '2026-12-16' ([datetime]'2026-12-16 23:59') | Should -Be 0
+        Get-CatalogueAgeDays 'unknown' ([datetime]'2026-12-16') | Should -Be -1
+    }
+    It 'calls indicator lists of <Age> days stale: <Stale> (version check: <State>)' -ForEach @(
+        @{ Age = 15; State = ''; Stale = $true }
+        @{ Age = 14; State = ''; Stale = $false }
+        @{ Age = 30; State = 'Unknown'; Stale = $true }
+        @{ Age = 30; State = 'UpdateAvailable'; Stale = $true }
+        @{ Age = 30; State = 'UpToDate'; Stale = $false }
+        @{ Age = 30; State = 'Newer'; Stale = $false }
+        @{ Age = -1; State = ''; Stale = $false }
+    ) {
+        Test-CatalogueStale $Age $State | Should -Be $Stale
+    }
+    It 'adds latestVersion to the summary, after version' {
+        $run = New-RunInfo -Version '2.5.0' -RunId 'r' -Start ([datetime]'2026-12-12') -End ([datetime]'2026-12-12') -Since ([datetime]'2026-12-08') -CatalogueAsOf '2026-12-12'
+        $c = [pscustomobject]@{ High = 0; Medium = 0; Exposure = 0 }
+        $s = Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded @() -Run $run -Report 'r.csv' -LatestVersion '2.6.0'
+        @($s.Keys) | Should -Be @('verdict', 'exitCode', 'high', 'medium', 'exposure', 'gaps', 'partial', 'excludedRules', 'host', 'version', 'latestVersion', 'runId', 'report')
+        $s.latestVersion | Should -Be '2.6.0'
+        (Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded @() -Run $run -Report 'r.csv').latestVersion | Should -BeNullOrEmpty
+        ConvertTo-SummaryLine $s | Should -Match '"version":"2\.5\.0","latestVersion":"2\.6\.0","runId"'
+    }
+    It 'makes its only network call in Get-LatestRelease, and calls that only under -CheckUpdate' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+        $netCmd = 'Invoke-RestMethod', 'Invoke-WebRequest', 'Start-BitsTransfer', 'Test-NetConnection', 'Resolve-DnsName', 'Send-MailMessage'
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $netCmd }, $true))
+        $calls.Count | Should -Be 1
+        $fn = $calls[0].Parent; while ($fn -and $fn -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $fn.Parent }
+        $fn.Name | Should -Be 'Get-LatestRelease'
+        $types = @($ast.FindAll({ param($n) ($n -is [System.Management.Automation.Language.TypeExpressionAst] -or $n -is [System.Management.Automation.Language.TypeConstraintAst]) -and $n.TypeName.FullName -match 'WebClient|HttpClient|TcpClient|UdpClient|WebRequest|Sockets' }, $true))
+        $types.Count | Should -Be 0
+        $newObj = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'New-Object' -and $n.Extent.Text -match 'WebClient|HttpClient|TcpClient|UdpClient|WebRequest|Sockets' }, $true))
+        $newObj.Count | Should -Be 0
+        $uses = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LatestRelease' }, $true))
+        $uses.Count | Should -Be 1
+        $if = $uses[0].Parent; while ($if -and $if -isnot [System.Management.Automation.Language.IfStatementAst]) { $if = $if.Parent }
+        $if.Clauses[0].Item1.Extent.Text | Should -Be '$CheckUpdate'
     }
 }

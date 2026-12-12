@@ -94,7 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Valystrum-NemesIIS-Hun
 
 Offline mode (`-LogPath` with `-OnlyIisLogs`) runs the same parser, normalization and `NEM-HTTP-*`
 rules over collected W3C and HTTPERR logs, performs no host inspection and makes no network
-connections. Paths are traversed with bounded depth, reparse points are skipped and network/remote
+connections (unless `-CheckUpdate` is added). Paths are traversed with bounded depth, reparse points are skipped and network/remote
 paths are flagged.
 
 | Parameter | Default | Meaning |
@@ -110,6 +110,7 @@ paths are flagged.
 | `-JsonLines` | off | Also write the findings as JSON Lines (`.jsonl`) next to the CSV, ending with a summary line |
 | `-ExcludeRule` | none | Rule IDs to leave out of the report and the exit code, for example `NEM-HTTP-005` (see [Fleet tools](#fleet-tools)) |
 | `-MaxMinutes` | `0` (no limit) | Run-time budget in minutes (1-1440) for tools that stop a script after a fixed time (see [Fleet tools](#fleet-tools)) |
+| `-CheckUpdate` | off | Ask GitHub whether a newer release exists. The only network connection the script makes (see [Is this the latest version?](#is-this-the-latest-version)) |
 
 To run it on several servers:
 
@@ -154,6 +155,20 @@ Patch and configuration findings (a missing update, an old `System.Web.dll` in a
 
 `-PrivateIocFile C:\IR\private.json` adds your own SHA-256 hashes to the built-in ones. The file must be local (no share, no URL), at most 1 MB, and every entry must be 64 hex characters. A bad file stops the run, so a typo cannot give a false all-clear. The hashes are checked on the same files as the built-in ones (service binaries, dropped files, temp and shared folders, generated ASP.NET files), not on the whole disk. Keep the file out of this repository.
 
+### Is this the latest version?
+
+Indicators change quickly, and an old copy misses the new ones. Two checks help:
+
+- Without any network access, the report has an Info row (and the console a yellow line at the end) when the built-in
+  indicator lists were last checked more than 14 days ago. That date is the `CatalogueAsOf` column.
+- `-CheckUpdate` asks GitHub for the latest release (`api.github.com/repos/valystrum/Valystrum-NemesIIS-Hunt/releases/latest`)
+  and reports whether this copy is up to date, older or newer, with a link to the releases page. It is off by default and
+  it is the only network connection the script makes: the request carries a User-Agent with the script's version, and
+  GitHub sees the server's IP address. When GitHub cannot be reached (no internet, a proxy or a firewall) the report says
+  it could not check. The result is never a finding that changes the exit code. GitHub allows 60 requests an hour from
+  one IP address without a login, so on many servers behind one address, check from one machine instead. The summary
+  line's `latestVersion` holds the latest release found.
+
 ### Exit codes for RMM tools
 
 Add `-ExitCode` and run the script with `powershell.exe -File` (not `Invoke-Command -FilePath`, which drops the code):
@@ -187,7 +202,7 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - **Summary line.** The last line the script writes to standard output is one line of JSON, at most 1,000 characters:
 
   ```json
-  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"excludedRules":[],"host":"WEB01","version":"2.5.0","runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
+  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"excludedRules":[],"host":"WEB01","version":"2.5.0","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
   ```
 
   `verdict` is `High`, `Medium`, `Exposure`, `CoverageGap` or `NoIndicators`, and `exitCode` is the code `-ExitCode` gives,
@@ -236,7 +251,7 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - Indicators change quickly. IPs, domains and hashes are kept in `data/indicators.json` with their source, dates
   and review state; `tools/Test-IocFreshness.ps1` lists the ones due for review (it never removes one) and
   `tools/Sync-Iocs.ps1 -Write` regenerates the blocks at the top of the script. The script itself never reads
-  the catalogue and makes no network connection.
+  the catalogue and makes no network connection unless `-CheckUpdate` is given.
 - A single IP or domain match is reported at Moderate confidence: addresses change hands and hosting is shared.
   A hash match confirms the file (`ConfirmedArtifact`), not which vulnerability brought it.
 - The indicators from the 360 report (Weaxor and Sorry ransomware cases) are third-party and were not independently
