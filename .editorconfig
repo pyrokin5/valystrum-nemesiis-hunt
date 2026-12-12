@@ -10,6 +10,6 @@ trim_trailing_whitespace = true
 [*.{ps1,psd1,psm1}]
 end_of_line = crlf
 
-[*.{md,yml}]
+[*.{md,yml,cff}]
 end_of_line = lf
 indent_size = 2

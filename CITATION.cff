@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "Valystrum NemesIIS Hunt"
+type: software
+authors:
+  - name: "Valystrum and contributors"
+abstract: >-
+  Read-only, offline PowerShell 5.1 hunt script for exploitation of CVE-2026-142748
+  ("NemesIIS") on Windows IIS servers, with a sourced indicator catalogue.
+version: "2.6.0"
+date-released: "2026-12-12"
+license: MIT
+repository-code: "https://github.com/valystrum/Valystrum-NemesIIS-Hunt"
+keywords:
+  - CVE-2026-142748
+  - NemesIIS
+  - IIS
+  - incident response
+  - threat hunting
+  - PowerShell

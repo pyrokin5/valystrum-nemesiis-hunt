@@ -46,6 +46,14 @@
     the budget is used up are skipped, and the log and file walks stop part-way; the report is still written, the skipped
     sources are listed as coverage gaps and the summary says partial. A step that has started is not interrupted, except the walks.
 
+.PARAMETER SummaryOnly
+    Print only the one-line JSON summary on standard output: no console report and no warnings. For tools that show or
+    keep a limited amount of output. The report files are written as usual.
+
+.PARAMETER RemediationsExitCode
+    Exit code for an Intune Remediations detection script: 1 when -ExitCode would give 1, 2, 3 or 4, else 0. Remediations
+    treats only exit code 1 as "issue detected". The summary line keeps the detailed exitCode.
+
 .EXAMPLE
     # Elevated 64-bit Windows PowerShell:
     Set-ExecutionPolicy -Scope Process Bypass -Force
@@ -53,10 +61,12 @@
     .\Valystrum-NemesIIS-Hunt.ps1 -Since '2026-12-01' -OutDir C:\IR
     # Fleet tool with a 10-minute limit: exit code, JSON Lines, and a budget that leaves time for a step that overruns
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Valystrum-NemesIIS-Hunt.ps1 -ExitCode -JsonLines -MaxMinutes 8
+    # Intune Remediations detection: exit 1 when anything was found, and only the summary line as output
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Valystrum-NemesIIS-Hunt.ps1 -RemediationsExitCode -SummaryOnly -JsonLines
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.5.0
+    Version:   2.6.0
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -80,12 +90,16 @@ param(
     [switch]$JsonLines,
     [ValidatePattern('^NEM-[A-Z0-9]+-\d{3}$')][string[]]$ExcludeRule,
     [ValidateRange(0, 1440)][int]$MaxMinutes = 0,
-    [switch]$CheckUpdate
+    [switch]$CheckUpdate,
+    [switch]$SummaryOnly,
+    [switch]$RemediationsExitCode
 )
 
 $ErrorActionPreference = 'Continue'
+# -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
+if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.5.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.6.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -104,8 +118,9 @@ function Get-RelaunchCommand([string]$ScriptPath, [string]$WorkDir, $Bound) {
         elseif ($v -is [int]) { "-$k $($v.ToString([Globalization.CultureInfo]::InvariantCulture))" }
         else { "-$k $(& $q $v)" }
     }
-    # Without -ExitCode the script sets no code, and $LASTEXITCODE would be that of the last tool it ran.
-    "Set-Location -LiteralPath $(& $q $WorkDir); & $(& $q $ScriptPath) $($parts -join ' '); exit $(if ([bool]$Bound['ExitCode']) { '$LASTEXITCODE' } else { '0' })"
+    # Without -ExitCode or -RemediationsExitCode the script sets no code, and $LASTEXITCODE would be that of the last tool it ran.
+    $setsCode = [bool]$Bound['ExitCode'] -or [bool]$Bound['RemediationsExitCode']
+    "Set-Location -LiteralPath $(& $q $WorkDir); & $(& $q $ScriptPath) $($parts -join ' '); exit $(if ($setsCode) { '$LASTEXITCODE' } else { '0' })"
 }
 $script:Wow64Gap = $false
 if (-not [Environment]::Is64BitProcess -and [Environment]::Is64BitOperatingSystem) {
@@ -489,6 +504,8 @@ function Get-ReportRows($Rows, [bool]$ForCsv, $Run) {
 function Get-HuntExitCode($Counts, [bool]$HasGaps) {
     if ($Counts.High) { 2 } elseif ($Counts.Medium) { 1 } elseif ($Counts.Exposure) { 4 } elseif ($HasGaps) { 3 } else { 0 }
 }
+# Intune Remediations runs its remediation script only on exit code 1 ("issue detected"), so every finding code becomes 1.
+function Get-ProcessExitCode([int]$Code, [bool]$Remediations) { if ($Remediations) { [int]($Code -ne 0) } else { $Code } }
 function ConvertTo-UtcText([datetime]$Time) { $Time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture) }
 function New-RunInfo([string]$Version, [string]$RunId, [datetime]$Start, [datetime]$End, [datetime]$Since, [string]$CatalogueAsOf) {
     [ordered]@{ ToolVersion = $Version; RunId = $RunId; RunStartUTC = (ConvertTo-UtcText $Start); RunEndUTC = (ConvertTo-UtcText $End)
@@ -2732,4 +2749,4 @@ if ($JsonLines) {
 }
 # Always the last line on standard output, so a tool or a script that reads the output can find it.
 Write-Output (ConvertTo-SummaryLine $summary)
-if ($ExitCode) { exit $summary.exitCode }
+if ($ExitCode -or $RemediationsExitCode) { exit (Get-ProcessExitCode $summary.exitCode $RemediationsExitCode) }

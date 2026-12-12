@@ -65,11 +65,24 @@ which Windows and PowerShell versions you ran it on.
 ## Pull requests
 
 - One topic per PR, with a short description of what and why.
-- CI (PSScriptAnalyzer + Pester on PowerShell 7 and 5.1) must pass.
+- CI must pass: PSScriptAnalyzer with the InjectionHunter rules, the catalogue sync check, and Pester on PowerShell 7 and
+  Windows PowerShell 5.1 (Windows Server 2022 and 2025).
 - Update `README.md` when behaviour or output changes.
 - Maintainers squash-merge; the PR title becomes the commit message.
 
 ## Releases
 
-Maintainers bump the version in the script header and in `$ScriptVersion`, move `Unreleased` in
-`CHANGELOG.md` to the new version, and tag `vX.Y.Z`.
+1. In the release pull request, bump the version in the script header, in `$ScriptVersion` and in `CITATION.cff`
+   (with `date-released`), move `Unreleased` in `CHANGELOG.md` to the new version, and update the version placeholder
+   of the issue forms. Tests check that the script, the changelog and `CITATION.cff` agree.
+2. After the merge, and with CI green on `main`, push an annotated tag:
+   `git tag -a vX.Y.Z -m "Release X.Y.Z"` and `git push origin vX.Y.Z`.
+3. The release workflow tests the tagged commit and drafts the release: the script, `SHA256SUMS`, a build provenance
+   attestation, and notes made from the changelog section by `tools/New-ReleaseNotes.ps1`, ending with the catalogue
+   size and the test count.
+4. Check the draft (notes, files, hash), then publish it. Published releases are immutable: the files and the tag cannot
+   change, so a mistake needs a new version.
+5. Confirm with `gh release verify vX.Y.Z` and `gh release verify-asset vX.Y.Z Valystrum-NemesIIS-Hunt.ps1`.
+
+The workflow never changes the catalogue or the script: run `tools/Sync-Iocs.ps1 -Write` yourself before the release
+pull request.

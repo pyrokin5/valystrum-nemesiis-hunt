@@ -479,3 +479,250 @@ Describe 'Test-IocFreshness' {
         $status['IOC-0002'] | Should -Be 'Current'
     }
 }
+
+
+Describe 'Export-Iocs' {
+    BeforeAll {
+        $script:Export = Join-Path $script:Root 'tools\Export-Iocs.ps1'
+        $script:UuidV5 = '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        $script:ExCat = Join-Path $TestDrive 'export-cat.json'
+        Write-Catalogue $ExCat @(
+            (New-Rec 'IOC-0001' 'ipv4' '192.0.2.1' -Over @{ confidence = 'Moderate' }),
+            (New-Rec 'IOC-0002' 'ipv4' '192.0.2.2' -Over @{ expires = '2026-12-10' }),
+            (New-Rec 'IOC-0003' 'ipv4' '192.0.2.3' -Over @{ review_status = 'Retired' }),
+            (New-Rec 'IOC-0004' 'ipv4' '192.0.2.4' -Over @{ expires = '2027-01-10'; confidence = 'Low' }),
+            (New-Rec 'IOC-0005' 'domain' 'c2.example.com'),
+            (New-Rec 'IOC-0006' 'sha256' $script:HashA -Over @{ description = "it's a loader" }),
+            (New-Rec 'IOC-0007' 'registry_value' 'WinHealthMonitor'),
+            (New-Rec 'IOC-0008' 'http_header' 'X-Cmd')
+        )
+        $script:ExOut = Join-Path $TestDrive 'export-out'
+        $script:ExMsg = @(& $Export -Catalogue $ExCat -OutDir $ExOut -AsOf ([datetime]'2026-12-12'))
+        $script:StixText = [IO.File]::ReadAllText((Join-Path $ExOut 'NemesIIS-STIX21.json'))
+        $script:Stix = $StixText | ConvertFrom-Json
+        $script:Ind = @($Stix.objects | Where-Object { $_.type -eq 'indicator' })
+        function Get-Ind([string]$Like) { $Ind | Where-Object { $_.pattern -like "*$Like*" } }
+    }
+
+    It 'writes one Defender CSV per indicator type, with the documented columns and Audit as the default action' {
+        $ip = Join-Path $ExOut 'NemesIIS-Defender-IpAddress-001.csv'
+        Get-Content -LiteralPath $ip -TotalCount 1 | Should -Be '"indicatorType","indicatorValue","action","title","description","expirationTime","severity","recommendedActions","rbacGroups","category","mitretechniques","GenerateAlert"'
+        $rows = @(Import-Csv -LiteralPath $ip)
+        $rows.indicatorValue | Should -Be @('192.0.2.1', '192.0.2.4')
+        $rows.indicatorType | Sort-Object -Unique | Should -Be 'IpAddress'
+        $rows.action | Sort-Object -Unique | Should -Be 'Audit'
+        $rows.GenerateAlert | Sort-Object -Unique | Should -Be 'True'
+        (Import-Csv -LiteralPath (Join-Path $ExOut 'NemesIIS-Defender-DomainName-001.csv')).indicatorValue | Should -Be 'c2.example.com'
+        $hash = Import-Csv -LiteralPath (Join-Path $ExOut 'NemesIIS-Defender-FileSha256-001.csv')
+        $hash.indicatorValue | Should -Be $HashA
+        $hash.description | Should -Match "it's a loader"
+    }
+    It 'maps confidence to severity and expires to expirationTime' {
+        $rows = @(Import-Csv -LiteralPath (Join-Path $ExOut 'NemesIIS-Defender-IpAddress-001.csv'))
+        $rows[0].severity | Should -Be 'Medium'
+        $rows[0].expirationTime | Should -Be ''
+        $rows[1].severity | Should -Be 'Low'
+        $rows[1].expirationTime | Should -Be '2027-01-10T00:00:00.0Z'
+    }
+    It 'leaves out behavioural, Retired and expired records' {
+        $all = (Get-ChildItem -LiteralPath $ExOut -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+        foreach ($v in '192.0.2.2', '192.0.2.3', 'WinHealthMonitor', 'X-Cmd') { $all | Should -Not -Match ([regex]::Escape($v)) }
+        $Ind.Count | Should -Be 4
+        $ExMsg[-1] | Should -Match '4 indicator\(s\)'
+    }
+    It 'uses BlockAndRemediate for file hashes and Block for IPs and domains under -Action Block' {
+        $o = Join-Path $TestDrive 'export-block'
+        & $Export -Catalogue $ExCat -OutDir $o -AsOf ([datetime]'2026-12-12') -Action Block -Format Defender | Out-Null
+        (Import-Csv -LiteralPath (Join-Path $o 'NemesIIS-Defender-FileSha256-001.csv')).action | Should -Be 'BlockAndRemediate'
+        (Import-Csv -LiteralPath (Join-Path $o 'NemesIIS-Defender-DomainName-001.csv')).action | Should -Be 'Block'
+        @(Get-ChildItem -LiteralPath $o -Filter '*.json').Count | Should -Be 0
+    }
+    It 'splits a type into files of at most 500 indicators (the portal limit per import)' {
+        $c = Join-Path $TestDrive 'export-many.json'
+        Write-Catalogue $c @(1..501 | ForEach-Object { New-Rec ('IOC-{0:d4}' -f $_) 'ipv4' ('198.18.{0}.{1}' -f [math]::Floor($_ / 256), ($_ % 256)) })
+        $o = Join-Path $TestDrive 'export-many'
+        & $Export -Catalogue $c -OutDir $o -AsOf ([datetime]'2026-12-12') -Format Defender | Out-Null
+        @(Import-Csv -LiteralPath (Join-Path $o 'NemesIIS-Defender-IpAddress-001.csv')).Count | Should -Be 500
+        @(Import-Csv -LiteralPath (Join-Path $o 'NemesIIS-Defender-IpAddress-002.csv')).Count | Should -Be 1
+    }
+    It 'writes a STIX 2.1 bundle: one identity and one indicator per exported record' {
+        $Stix.type | Should -Be 'bundle'
+        $Stix.id | Should -Match ('^bundle--' + $UuidV5.TrimStart('^'))
+        $idy = @($Stix.objects | Where-Object { $_.type -eq 'identity' })
+        $idy.Count | Should -Be 1
+        foreach ($i in $Ind) {
+            $i.spec_version | Should -Be '2.1'
+            $i.pattern_type | Should -Be 'stix'
+            $i.created_by_ref | Should -Be $idy[0].id
+            $i.indicator_types | Should -Be 'malicious-activity'
+        }
+        (Get-Ind '192.0.2.1').pattern | Should -Be "[ipv4-addr:value = '192.0.2.1']"
+        (Get-Ind 'example').pattern | Should -Be "[domain-name:value = 'c2.example.com']"
+        (Get-Ind 'SHA-256').pattern | Should -Be "[file:hashes.'SHA-256' = '$HashA']"
+    }
+    It 'writes UTC timestamps with milliseconds: created = first_seen, modified = last_verified, valid_until = expires' {
+        $StixText | Should -Match '"created":\s*"2026-12-01T00:00:00\.000Z"'
+        $StixText | Should -Match '"modified":\s*"2026-12-02T00:00:00\.000Z"'
+        $StixText | Should -Match '"valid_from":\s*"2026-12-01T00:00:00\.000Z"'
+        $StixText | Should -Match '"valid_until":\s*"2027-01-10T00:00:00\.000Z"'
+        [regex]::Matches($StixText, '"valid_until"').Count | Should -Be 1
+    }
+    It 'names the CVE and the source in external_references, and uses the STIX confidence scale' {
+        $i = Get-Ind '192.0.2.4'
+        @($i.external_references | Where-Object { $_.source_name -eq 'cve' })[0].external_id | Should -Be 'CVE-2026-142748'
+        @($i.external_references | Where-Object { $_.source_name -eq 'Vendor' })[0].url | Should -Be 'https://vendor.example/blog'
+        $i.confidence | Should -Be 15
+        (Get-Ind '192.0.2.1').confidence | Should -Be 50
+        (Get-Ind 'example').confidence | Should -Be 85
+    }
+    It 'gives every object the same name-based (UUIDv5) ID on each export' {
+        $o = Join-Path $TestDrive 'export-again'
+        & $Export -Catalogue $ExCat -OutDir $o -AsOf ([datetime]'2026-12-12') -Format Stix | Out-Null
+        $again = [IO.File]::ReadAllText((Join-Path $o 'NemesIIS-STIX21.json')) | ConvertFrom-Json
+        @($again.objects | ForEach-Object { $_.id }) | Should -Be @($Stix.objects | ForEach-Object { $_.id })
+        foreach ($i in $Ind) { $i.id | Should -Match ('^indicator--' + $UuidV5.TrimStart('^')) }
+    }
+    It 'computes RFC 4122 name-based UUIDs (known test vector)' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Export, [ref]$null, [ref]$null)
+        $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-NameUuid' }, $true)
+        . ([scriptblock]::Create($f.Extent.Text))
+        New-NameUuid '6ba7b810-9dad-11d1-80b4-00c04fd430c8' 'python.org' | Should -Be '886313e1-3b8a-5372-9b90-0c9aee199e5d'
+    }
+    It 'writes plain lists, one value per line' {
+        Get-Content -LiteralPath (Join-Path $ExOut 'NemesIIS-IPv4.txt') | Should -Be @('192.0.2.1', '192.0.2.4')
+        Get-Content -LiteralPath (Join-Path $ExOut 'NemesIIS-Domains.txt') | Should -Be 'c2.example.com'
+        Get-Content -LiteralPath (Join-Path $ExOut 'NemesIIS-SHA256.txt') | Should -Be $HashA
+    }
+    It 'exports every active IPv4, domain and SHA-256 record of the real catalogue' {
+        $o = Join-Path $TestDrive 'export-real'
+        & $Export -OutDir $o -AsOf ([datetime]'2026-12-12') | Out-Null
+        $recs = @((Get-Content -LiteralPath (Join-Path $Root 'data\indicators.json') -Raw | ConvertFrom-Json) | ForEach-Object { $_ } |
+                Where-Object { $_.review_status -ne 'Retired' -and (-not $_.expires -or [datetime]$_.expires -gt [datetime]'2026-12-12') })
+        @(Get-Content -LiteralPath (Join-Path $o 'NemesIIS-IPv4.txt')).Count | Should -Be @($recs | Where-Object { $_.type -eq 'ipv4' }).Count
+        @(Get-Content -LiteralPath (Join-Path $o 'NemesIIS-Domains.txt')).Count | Should -Be @($recs | Where-Object { $_.type -eq 'domain' }).Count
+        @(Get-Content -LiteralPath (Join-Path $o 'NemesIIS-SHA256.txt')).Count | Should -Be @($recs | Where-Object { $_.type -eq 'sha256' }).Count
+    }
+}
+
+Describe 'Merge-HuntReports' {
+    BeforeAll {
+        $script:Merge = Join-Path $script:Root 'tools\Merge-HuntReports.ps1'
+        $script:MIn = Join-Path $TestDrive 'reports'
+        New-Item -ItemType Directory -Path (Join-Path $MIn 'sub') -Force | Out-Null
+        function New-Row([string]$HostName, [string]$Severity, [string]$Check, [string]$EvidenceType, $Run) {
+            $r = [ordered]@{ Severity = $Severity; Check = $Check; Detail = 'd'; Host = $HostName; Tool = 'Valystrum NemesIIS Hunt'; EvidenceType = $EvidenceType; Confidence = 'High'; RuleId = '' }
+            if ($Run) { foreach ($k in $Run.Keys) { $r[$k] = $Run[$k] } }
+            [pscustomobject]$r
+        }
+        function Write-Report([string]$Name, $Rows, $Summary) {
+            $csv = Join-Path $MIn $Name
+            $Rows | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+            if ($Summary) { [IO.File]::WriteAllText([IO.Path]::ChangeExtension($csv, '.jsonl'), ('{"RecordType":"Finding","Severity":"High"}' + "`n" + (ConvertTo-Json -InputObject $Summary -Compress) + "`n")) }
+        }
+        $run1 = [ordered]@{ ToolVersion = '2.6.0'; RunId = 'r1'; RunStartUTC = '2026-12-12T09:00:00Z'; RunEndUTC = '2026-12-12T09:05:00Z'; HuntSinceUTC = '2026-12-08T00:00:00Z'; CatalogueAsOf = '2026-12-12' }
+        $run2 = [ordered]@{ ToolVersion = '2.5.0'; RunId = 'r2'; RunStartUTC = '2026-12-12T10:00:00Z'; RunEndUTC = '2026-12-12T10:05:00Z'; HuntSinceUTC = '2026-12-08T00:00:00Z'; CatalogueAsOf = '2026-12-11' }
+        Write-Report 'Valystrum-NemesIIS-Hunt_WEB01_20261212-090000.csv' @(
+            (New-Row 'WEB01' 'High' 'IIS log: exploit' 'ExploitationAttempt' $run1),
+            (New-Row 'WEB01' 'Medium' 'Patch status' 'Exposure' $run1),
+            (New-Row 'WEB01' 'Info' 'Logs scanned' 'Context' $run1)
+        ) ([ordered]@{ RecordType = 'Summary'; verdict = 'High'; exitCode = 2; high = 1; medium = 0; exposure = 1; gaps = 2; partial = $false; excludedRules = @(); host = 'WEB01'; version = '2.6.0'; latestVersion = $null; runId = 'r1'; report = 'x'; coverageGaps = @('a', 'b') })
+        Write-Report 'sub\Valystrum-NemesIIS-Hunt_WEB02_20261212-100000.csv' @(
+            (New-Row 'WEB02' 'Medium' 'Process' 'PostExploitationActivity' $run2),
+            (New-Row 'WEB02' 'Info' '=cmd' 'Context' $run2)
+        ) $null
+        Write-Report 'Valystrum-NemesIIS-Hunt_WEB03_20261211-080000.csv' @((New-Row 'WEB03' 'Info' 'Logs scanned' 'Context' $null)) $null
+        $script:MOut = Join-Path $TestDrive 'fleet'
+        $script:MMsg = @(& $Merge -Path $MIn -OutDir $MOut)
+        $script:Hosts = @(Import-Csv -LiteralPath (Join-Path $MOut 'NemesIIS-Fleet-Hosts.csv'))
+        $script:All = @(Import-Csv -LiteralPath (Join-Path $MOut 'NemesIIS-Fleet-Findings.csv'))
+    }
+
+    It 'writes one host row per report, with the verdict of the JSON Lines summary when there is one' {
+        $Hosts.Host | Should -Be @('WEB01', 'WEB02', 'WEB03')
+        $w = $Hosts[0]
+        $w.Verdict | Should -Be 'High'
+        $w.ExitCode | Should -Be '2'
+        $w.Gaps | Should -Be '2'
+        $w.High | Should -Be '1'
+        $w.Medium | Should -Be '0'
+        $w.Exposure | Should -Be '1'
+        $w.ToolVersion | Should -Be '2.6.0'
+        $w.CatalogueAsOf | Should -Be '2026-12-12'
+    }
+    It 'takes the verdict from the CSV counts when there is no .jsonl' {
+        $Hosts[1].Verdict | Should -Be 'Medium'
+        $Hosts[1].ExitCode | Should -Be ''
+        $Hosts[2].Verdict | Should -Be 'Unknown (no .jsonl)'
+    }
+    It 'flags reports from an older script version or older indicator lists' {
+        $Hosts.OldCopy | Should -Be @('No', 'Yes', 'Yes')
+    }
+    It 'merges every finding row, with the columns of all reports and the report file name' {
+        $All.Count | Should -Be 6
+        ($All | Where-Object { $_.Host -eq 'WEB03' }).ToolVersion | Should -Be ''
+        @($All | ForEach-Object { $_.ReportFile } | Sort-Object -Unique).Count | Should -Be 3
+    }
+    It 'keeps text that a spreadsheet would run as a formula inert' {
+        ($All | Where-Object { $_.Host -eq 'WEB02' -and $_.Severity -eq 'Info' }).Check | Should -Be "'=cmd"
+    }
+    It 'reports the totals in one line' {
+        $MMsg[0] | Should -Match '3 report\(s\) from 3 host\(s\)'
+        $MMsg[0] | Should -Match '2 from an older copy'
+    }
+}
+
+Describe 'Invoke-NableHunt' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:Nable = Join-Path $script:Root 'tools\Invoke-NableHunt.ps1'
+        $script:Ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Nable, [ref]$null, [ref]$null)
+        $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-NableExitCode' }, $true)
+        . ([scriptblock]::Create($f.Extent.Text))
+    }
+    It 'returns hunt code <Code> as <Want> (N-able reserves 1-999)' -ForEach @(
+        @{ Code = 0; Want = 0 }, @{ Code = 1; Want = 1001 }, @{ Code = 2; Want = 1002 }, @{ Code = 3; Want = 1003 }, @{ Code = 4; Want = 1004 }
+    ) {
+        ConvertTo-NableExitCode $Code | Should -Be $Want
+    }
+    It 'runs the copy on disk with -ExitCode -SummaryOnly -JsonLines and passes its summary line on' {
+        $stub = Join-Path $TestDrive 'stub-hunt.ps1'
+        Set-Content -LiteralPath $stub -Encoding Ascii -Value @(
+            'param([switch]$ExitCode, [switch]$SummaryOnly, [switch]$JsonLines, [string]$OutDir, [int]$MaxMinutes)'
+            'Write-Output "{""verdict"":""High"",""flags"":""$ExitCode $SummaryOnly $JsonLines $MaxMinutes""}"'
+            'exit 2'
+        )
+        $lines = @(& $Ps -NoProfile -ExecutionPolicy Bypass -File $Nable -HuntScript $stub -OutDir (Join-Path $TestDrive 'nable-out') -MaxMinutes 20)
+        $LASTEXITCODE | Should -Be 1002
+        $lines[-1] | Should -Be '{"verdict":"High","flags":"True True True 20"}'
+    }
+    It 'says so and exits with 1010 when the copy is missing' {
+        $lines = @(& $Ps -NoProfile -ExecutionPolicy Bypass -File $Nable -HuntScript (Join-Path $TestDrive 'missing.ps1'))
+        $LASTEXITCODE | Should -Be 1010
+        $lines[-1] | Should -Match 'not found'
+    }
+}
+
+Describe 'New-ReleaseNotes' {
+    BeforeAll {
+        $script:Notes = Join-Path $script:Root 'tools\New-ReleaseNotes.ps1'
+        $script:Cl = Join-Path $TestDrive 'CHANGELOG.md'
+        [IO.File]::WriteAllText($Cl, "# Changelog`n`nIntro.`n`n## [Unreleased]`n`n## [2.6.0] - 2026-12-13`n`n### Added`n- A.`n`n### Fixed`n- B.`n`n## [2.5.0] - 2026-12-12`n`n### Added`n- Old.`n")
+        $script:NCat = Join-Path $TestDrive 'notes-cat.json'
+        Write-Catalogue $NCat (BaseRecords)
+    }
+    It 'turns the CHANGELOG section of the version into release notes with the catalogue and test line' {
+        $n = & $Notes -Version '2.6.0' -TestCount 912 -Changelog $Cl -Catalogue $NCat
+        $n | Should -BeExactly "## Added`n- A.`n`n## Fixed`n- B.`n`nCatalogue now 6 records (2 IPv4, 2 SHA-256, 1 domain, 1 Run value). 912 tests on Windows PowerShell 5.1 and PowerShell 7.`n"
+    }
+    It 'stops when the CHANGELOG has no section for the version' {
+        { & $Notes -Version '9.9.9' -TestCount 1 -Changelog $Cl -Catalogue $NCat } | Should -Throw '*9.9.9*'
+    }
+    It 'names every record type of the real catalogue, and the counts add up' {
+        $n = & $Notes -Version '2.5.0' -TestCount 1
+        $n -match 'Catalogue now (\d+) records \(([^)]*)\)' | Should -BeTrue
+        $total = [int]$Matches[1]
+        $parts = $Matches[2] -split ', '
+        ($parts | ForEach-Object { [int]($_ -split ' ')[0] } | Measure-Object -Sum).Sum | Should -Be $total
+        $Matches[2] | Should -Not -Match '_'
+    }
+}

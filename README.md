@@ -8,6 +8,7 @@ and stolen ASP.NET machine keys, using indicators published by Field Effect, Rap
 (December 9–12, 2026; the full list is in [docs/SOURCES.md](docs/SOURCES.md)). It changes nothing on the server. Its only output is a CSV report (and, with `-Json` or `-JsonLines`, a JSON or JSON Lines report beside it) and a one-line summary on standard output.
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/valystrum/Valystrum-NemesIIS-Hunt/badge)](https://scorecard.dev/viewer/?uri=github.com/valystrum/Valystrum-NemesIIS-Hunt)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Open source under the MIT License. Contributions are welcome, especially new indicators:
@@ -72,6 +73,40 @@ WinSxS folder, `Temporary ASP.NET Files` and `HKLM\SOFTWARE\Microsoft\ASP.NET`. 
 on (the default): many exploit attempts are only logged there. Keep the `sc-win32-status` field in the IIS log (also on by
 default): the IIS2Bleed check needs it.
 
+## Download and verify
+
+Download `Valystrum-NemesIIS-Hunt.ps1` and `SHA256SUMS` from the
+[latest release](https://github.com/valystrum/Valystrum-NemesIIS-Hunt/releases/latest). Releases from 1.3.0 on are
+immutable: once published, their files and tag cannot be changed. From 2.6.0 on, a release workflow builds them from the tagged commit
+after the tests pass, and signs a build provenance attestation for the script.
+
+Check the hash (no extra tools):
+
+```powershell
+$expected = ((Get-Content .\SHA256SUMS) -split '\s+')[0]
+(Get-FileHash .\Valystrum-NemesIIS-Hunt.ps1 -Algorithm SHA256).Hash -eq $expected   # True
+```
+
+With the GitHub CLI, check that the release is immutable, that the file is the release asset, and where it was built:
+
+```powershell
+gh release verify v2.6.0 --repo valystrum/Valystrum-NemesIIS-Hunt
+gh release verify-asset v2.6.0 .\Valystrum-NemesIIS-Hunt.ps1 --repo valystrum/Valystrum-NemesIIS-Hunt
+gh attestation verify .\Valystrum-NemesIIS-Hunt.ps1 --repo valystrum/Valystrum-NemesIIS-Hunt --signer-workflow valystrum/Valystrum-NemesIIS-Hunt/.github/workflows/release.yml
+```
+
+For a server without internet access, download the attestation and the trusted root on a connected machine, copy them
+with the script, and verify offline:
+
+```powershell
+gh attestation download .\Valystrum-NemesIIS-Hunt.ps1 --repo valystrum/Valystrum-NemesIIS-Hunt   # writes sha256-<digest>.jsonl
+gh attestation trusted-root > trusted_root.jsonl
+gh attestation verify .\Valystrum-NemesIIS-Hunt.ps1 --repo valystrum/Valystrum-NemesIIS-Hunt --bundle .\sha256-<digest>.jsonl --custom-trusted-root .\trusted_root.jsonl
+```
+
+Online verification checks more: with `--bundle`, `gh` cannot tell whether the repository has since been renamed or its
+name taken over. The hashes and attestations are for the release file; a copy from a git checkout can differ in line endings.
+
 ## Usage
 
 ```powershell
@@ -111,6 +146,8 @@ paths are flagged.
 | `-ExcludeRule` | none | Rule IDs to leave out of the report and the exit code, for example `NEM-HTTP-005` (see [Fleet tools](#fleet-tools)) |
 | `-MaxMinutes` | `0` (no limit) | Run-time budget in minutes (1-1440) for tools that stop a script after a fixed time (see [Fleet tools](#fleet-tools)) |
 | `-CheckUpdate` | off | Ask GitHub whether a newer release exists. The only network connection the script makes (see [Is this the latest version?](#is-this-the-latest-version)) |
+| `-SummaryOnly` | off | Print only the one-line JSON summary on standard output (no console report, no warnings); the reports are written as usual |
+| `-RemediationsExitCode` | off | Exit code 1 when `-ExitCode` would give 1 to 4, else 0, for Intune Remediations (see [Fleet tools](#fleet-tools)) |
 
 To run it on several servers:
 
@@ -118,6 +155,9 @@ To run it on several servers:
 $servers = 'web01','web02'
 Invoke-Command -ComputerName $servers -FilePath .\src\Valystrum-NemesIIS-Hunt.ps1 -ArgumentList '2026-12-08','C:\Windows\Temp'
 ```
+
+For Intune, ConfigMgr, Defender Live Response, Velociraptor, N-able, Azure Arc and long remoting runs, see
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Output
 
@@ -202,19 +242,24 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - **Summary line.** The last line the script writes to standard output is one line of JSON, at most 1,000 characters:
 
   ```json
-  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"excludedRules":[],"host":"WEB01","version":"2.5.0","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
+  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"excludedRules":[],"host":"WEB01","version":"2.6.0","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
   ```
 
   `verdict` is `High`, `Medium`, `Exposure`, `CoverageGap` or `NoIndicators`, and `exitCode` is the code `-ExitCode` gives,
   also when it is not used. Tools keep only part of a script's output (Intune Remediations 2,048 characters, ConfigMgr Run
   Scripts 4 KB, N-able 1,000 characters, of which it shows 255). Their documentation does not say which part, so check
-  what yours shows. The summary is also the last line of the `-JsonLines` file.
+  what yours shows. The summary is also the last line of the `-JsonLines` file. With `-SummaryOnly` it is the only line:
+  no console report and no warnings, so nothing else competes for the space.
+- **Script size.** Intune platform scripts must be under 200 KB and N-able takes at most 65,535 characters; this script is
+  larger. Package it as an Intune Win32 app, or put it on the servers and run it with a short launcher
+  ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); for N-able, `tools/Invoke-NableHunt.ps1`).
 - **64-bit.** Intune runs platform scripts in 32-bit PowerShell unless "Run script in 64-bit PowerShell host" is set to
   Yes. 32-bit PowerShell on 64-bit Windows sees a redirected System32 and registry, so the script starts the same hunt
   again in 64-bit PowerShell, with the same parameters and working folder, and passes its exit code on. If it cannot (for
   example when it was not started from a file), it runs on with a warning and a coverage gap.
-- **Time limits.** Defender Live Response stops a script after 10 minutes, Velociraptor after 600 seconds by default,
-  Intune after 30 minutes and ConfigMgr Run Scripts after one hour. With `-MaxMinutes` the script skips the steps it has no
+- **Time limits.** Defender Live Response stops a script after 10 minutes through the API (30 minutes for `run` in the
+  portal), Velociraptor after 600 seconds by default, Intune platform scripts after 30 minutes and ConfigMgr Run Scripts
+  after one hour. With `-MaxMinutes` the script skips the steps it has no
   time left for and still writes its report (30 seconds are kept back for that). A step that has started runs to its end,
   except the IIS log pass and the file walks, which stop part-way, so set it a little under the limit: `-MaxMinutes 8` for
   10 minutes. Skipped and stopped steps are coverage gaps (exit code 3 when nothing else was found), the summary says
@@ -222,8 +267,27 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - **Known noise.** `-ExcludeRule NEM-HTTP-005` leaves one rule's findings out of the report, the counts and the exit code.
   An Info row per rule says how many findings it left out and how many were High, and the console warns when a High
   finding was left out.
-- **Intune Remediations** treat only exit code 1 as "issue detected", so the script's 2, 3 and 4 do not start a
-  remediation script. Read the summary line or the report instead.
+- **Intune Remediations** treat only exit code 1 as "issue detected". `-RemediationsExitCode` gives 1 for every code from
+  1 to 4 and 0 otherwise; the summary line keeps the detailed `exitCode`.
+- **Merging.** `tools/Merge-HuntReports.ps1 -Path <folder> -OutDir <folder>` merges the reports of many servers into
+  `NemesIIS-Fleet-Findings.csv` and `NemesIIS-Fleet-Hosts.csv` (a row per report with the verdict, the counts, the script
+  version and `OldCopy` for a server that ran an older copy or older indicator lists).
+
+### Indicators for other tools
+
+`tools/Export-Iocs.ps1 -OutDir <folder>` exports the IP, domain and SHA-256 indicators of `data/indicators.json`
+(not the behavioural ones, not Retired or expired records):
+
+- `NemesIIS-Defender-<type>-NNN.csv`: Microsoft Defender for Endpoint custom indicators, one file per type and at most
+  500 rows per file, as the portal imports them (Settings > Endpoints > Indicators > Import). The action is Audit (an
+  alert, no block); `-Action Block` blocks (BlockAndRemediate for file hashes). Outside Microsoft Edge, IP and domain
+  indicators need network protection in block mode, and a tenant holds at most 15,000 indicators.
+- `NemesIIS-STIX21.json`: a STIX 2.1 bundle with one indicator per record, the CVE and the source in
+  `external_references`, and IDs that stay the same on every export, so a threat intelligence platform updates
+  its objects instead of adding copies.
+- `NemesIIS-IPv4.txt`, `NemesIIS-Domains.txt`, `NemesIIS-SHA256.txt`: one value per line.
+
+Scanner IPs on shared cloud and mobile ranges are Low confidence and expire; block them with care.
 
 ## If there are High findings
 
@@ -300,15 +364,23 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 ```
 src/Valystrum-NemesIIS-Hunt.ps1   the hunt script
 tests/Hunt.Tests.ps1              Pester tests (parsing, regexes, IIS log analysis, host rules)
-tests/Tools.Tests.ps1             Pester tests for the catalogue tools
+tests/Tools.Tests.ps1             Pester tests for the tools
 data/indicators.json              IOC catalogue (development only; the script does not read it)
 tools/Sync-Iocs.ps1               validates the catalogue, checks or regenerates the script's IoC blocks
 tools/Test-IocFreshness.ps1       lists indicators due for review (24 h / 72 h / 7 days by category, or past `expires`)
+tools/Export-Iocs.ps1             exports indicators for Defender (CSV), STIX 2.1 and plain lists
+tools/Merge-HuntReports.ps1       merges the reports of many servers, with a row per report
+tools/Invoke-NableHunt.ps1        N-able launcher for a copy of the script on the server
+tools/New-ReleaseNotes.ps1        release notes from CHANGELOG.md (used by the release workflow)
 docs/IOCS.md                      indicators of compromise with sources
 docs/SOURCES.md                   every source, how it was checked, where sources disagree
-.github/workflows/ci.yml          PSScriptAnalyzer, catalogue sync check, Pester on Windows
-CONTRIBUTING.md  CODE_OF_CONDUCT.md  CHANGELOG.md  SECURITY.md  LICENSE
-.github/ISSUE_TEMPLATE/           bug report, new IoC, feature request
+docs/DEPLOYMENT.md                running the hunt with Intune, ConfigMgr, Live Response, N-able and others
+.github/workflows/ci.yml          PSScriptAnalyzer and InjectionHunter, catalogue sync check, Pester on Windows Server 2022 and 2025
+.github/workflows/release.yml     tests a vX.Y.Z tag, then drafts the release with SHA256SUMS and an attestation
+.github/workflows/scorecard.yml   OpenSSF Scorecard
+.github/dependabot.yml            updates the SHA-pinned actions
+CONTRIBUTING.md  CODE_OF_CONDUCT.md  CHANGELOG.md  SECURITY.md  CITATION.cff  LICENSE
+.github/ISSUE_TEMPLATE/           bug report, false positive, new IoC, feature request
 .github/pull_request_template.md
 ```
 
@@ -320,6 +392,9 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 Invoke-ScriptAnalyzer -Path .\src -Settings .\PSScriptAnalyzerSettings.psd1
 Invoke-Pester .\tests -Output Detailed
 ```
+
+CI also runs the InjectionHunter 1.0.0 rules and fails on Windows PowerShell 5.1 compatibility problems and on a short
+list of security rules; see `.github/workflows/ci.yml`.
 
 ## Contributing
 

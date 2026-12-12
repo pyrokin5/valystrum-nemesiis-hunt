@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-12
+
+### Added
+- `-SummaryOnly`: standard output holds only the one-line JSON summary (no console report, no warnings); the reports are written as usual. It also applies to the 64-bit restart, and it leaves the settings of the calling PowerShell session alone.
+- `-RemediationsExitCode`: exit code 1 when `-ExitCode` would give 1 to 4, else 0, for Intune Remediations, which treat only 1 as "issue detected". The summary line keeps the detailed `exitCode`, and the 64-bit restart passes the code on.
+- `tools/Export-Iocs.ps1`: exports the IP, domain and SHA-256 indicators (not behavioural, Retired or expired records) as Microsoft Defender for Endpoint import files (one per type, at most 500 rows each, action Audit unless `-Action Block`), as a STIX 2.1 bundle (IDs that stay the same on every export, UTC timestamps, the CVE and the source in `external_references`) and as plain lists.
+- `tools/Merge-HuntReports.ps1`: merges the reports of many servers into one findings file and a table with a row per report: verdict, exit code, counts, gaps, script version, `CatalogueAsOf`, and `OldCopy` for a server that ran an older copy or older indicator lists. Text that a spreadsheet would run as a formula stays inert.
+- `tools/Invoke-NableHunt.ps1`: an N-able launcher that runs a copy of the script on the server (N-able takes scripts of at most 65,535 characters) and returns the hunt's codes 1 to 4 as 1001 to 1004 (N-able reserves 1 to 999).
+- `docs/DEPLOYMENT.md`: running the hunt as an Intune Win32 app (the script is over the 200 KB limit of Intune platform scripts), with Intune Remediations, ConfigMgr Run Scripts, Defender Live Response, Velociraptor, N-able, Azure Arc Run Command and disconnected PowerShell remoting sessions, and merging the reports.
+- Release workflow: a `vX.Y.Z` tag runs the catalogue check and the tests on the tagged commit, then drafts the release with the script, `SHA256SUMS`, a build provenance attestation and the notes from this changelog. A maintainer checks and publishes the draft; published releases are immutable. The README explains how to verify a download, also on a server without internet access.
+- OpenSSF Scorecard workflow and badge, `CITATION.cff`, Dependabot updates for the GitHub Actions, and a false-positive issue form that asks for the RuleId, Confidence and EvidenceType of the row.
+
+### Changed
+- CI: the actions are pinned to commit SHAs. PSScriptAnalyzer checks Windows PowerShell 5.1 compatibility (syntax, and commands against the Windows Server 2016 and 2019 profiles) and runs the InjectionHunter 1.0.0 rules; the build fails on those, on errors and on a short list of security rules. The tests run on Windows Server 2022 and 2025 in PowerShell 7 and Windows PowerShell 5.1, and include end-to-end runs of the script on a sample IIS log. A test keeps every PowerShell file ASCII.
+- `SECURITY.md`: a direct link for reporting a vulnerability privately, and how disclosure works.
+- README: Defender Live Response stops a script after 10 minutes through the API and after 30 minutes for `run` in the portal.
+
 ## [2.5.0] - 2026-12-12
 
 ### Added

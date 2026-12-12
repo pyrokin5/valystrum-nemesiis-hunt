@@ -1,0 +1,13 @@
+# InjectionHunter findings reviewed as false positives (RuleName|ScriptName|code, whitespace collapsed).
+# CI fails on any InjectionHunter finding that is not listed here. Review a new one before adding it.
+# Reviewed 2026-12-12: constant -replace patterns that remove text (not escaping for execution), Add-Type -AssemblyName
+# of a framework assembly, a regex helper whose name contains "Cmd", a literal ForEach-Object script block, and a
+# property read in the catalogue validator. None of them runs text from a log, a file or a parameter.
+InjectionRisk.AddType|Valystrum-NemesIIS-Hunt.ps1|Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+InjectionRisk.CommandInjection|Valystrum-NemesIIS-Hunt.ps1|Test-CmdIoc "$($d['ImagePath'])"
+InjectionRisk.ForeachObjectInjection|Valystrum-NemesIIS-Hunt.ps1|ForEach-Object { $_.ProcessId }
+InjectionRisk.StaticPropertyInjection|Sync-Iocs.ps1|$r.$k
+InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$LatestTag -replace '^v', ''
+InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$Release.Tag -replace '^v', ''
+InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$Text -replace '\sxmlns="[^"]*"', ''
+InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|($Text -replace $SelfRx, '') -replace '["^]', ''
