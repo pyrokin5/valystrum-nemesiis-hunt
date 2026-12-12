@@ -44,13 +44,16 @@ BeforeAll {
         )
     }
 
-    function New-ScriptText([string[]]$Ips, [string[]]$Domains, [string[]]$Hashes, [string]$Nl = "`n") {
+    function New-ScriptText([string[]]$Ips, [string[]]$Domains, [string[]]$Hashes, [string]$Nl = "`n", [string]$AsOf = '2026-12-02') {
         $ipLines = ($Ips | ForEach-Object { "    '$_'" }) -join ",$Nl"
         $domLines = ($Domains | ForEach-Object { "    '$_'" }) -join ",$Nl"
         $hashLines = ($Hashes | ForEach-Object { "    '$_' = 'some description'" }) -join $Nl
         (@(
             '# header',
             '$before = 1',
+            '# BEGIN GENERATED IOC AsOf (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)',
+            "`$CatalogueAsOf = '$AsOf'",
+            '# END GENERATED IOC AsOf',
             '# BEGIN GENERATED IOC IPs (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)',
             '$IocIPs = @(', $ipLines, ')',
             '# END GENERATED IOC IPs',
@@ -222,6 +225,13 @@ Describe 'Sync-Iocs: check mode' {
         (Invoke-Sync (New-World -Records $recs)).Exit | Should -Be 0
     }
 
+    It 'reports a CatalogueAsOf that is not the newest last_verified' {
+        $scr = New-ScriptText @('192.0.2.1', '192.0.2.2') @('c2.example.com') @($script:HashA, $script:HashB) "`n" '2026-12-01'
+        $r = Invoke-Sync (New-World -ScriptText $scr)
+        $r.Exit | Should -Be 1
+        $r.Text | Should -Match ([regex]::Escape("`$CatalogueAsOf is '2026-12-01' in the script, but the newest last_verified in the catalogue is '2026-12-02'"))
+    }
+
     It 'fails when the script has no marker-free literal to read' {
         $world = New-World -ScriptText '$x = 1'
         (Invoke-Sync $world).Exit | Should -Be 1
@@ -256,6 +266,13 @@ Describe 'Sync-Iocs: -Write' {
         (Invoke-Sync $world).Exit | Should -Be 0
     }
 
+    It 'sets CatalogueAsOf to the newest last_verified, Retired records included' {
+        $world = New-World -Records ((BaseRecords) + (New-Rec 'IOC-0050' 'ipv4' '192.0.2.50' -Over @{ review_status = 'Retired'; last_verified = '2026-12-11' }))
+        (Invoke-Sync $world).Exit | Should -Be 1
+        (Invoke-Sync $world -Write).Exit | Should -Be 0
+        Get-ScriptValues $world.Scr '$CatalogueAsOf' | Should -Be '2026-12-11'
+    }
+
     It 'is idempotent: a second run changes nothing' {
         $world = New-World -Records ((BaseRecords) + (New-Rec 'IOC-0050' 'ipv4' '192.0.2.50'))
         (Invoke-Sync $world -Write).Exit | Should -Be 0
@@ -270,7 +287,7 @@ Describe 'Sync-Iocs: -Write' {
         $world = New-World -Records ((BaseRecords) + (New-Rec 'IOC-0050' 'ipv4' '192.0.2.50'))
         (Invoke-Sync $world -Write).Exit | Should -Be 0
         $text = Get-Content $world.Scr -Raw
-        $text | Should -Match '(?s)^# header\n\$before = 1\n# BEGIN GENERATED IOC IPs'
+        $text | Should -Match '(?s)^# header\n\$before = 1\n# BEGIN GENERATED IOC AsOf'
         $text | Should -Match "(?s)# END GENERATED IOC Hashes\n\`$after = 'winhealthmonitor is checked here'\n$"
     }
 

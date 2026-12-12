@@ -7,7 +7,8 @@
     (read through the PowerShell AST). Records with review_status Retired are left out of the script;
     Historical, NeedsReview and Disputed records stay in. Other record types (command_marker,
     registry_value, http_header, url_path, guid) are only checked for a literal occurrence in the script.
-    -Write regenerates the three literals between the "BEGIN/END GENERATED IOC" marker lines.
+    $CatalogueAsOf in the script must be the newest last_verified date of the catalogue (the report's CatalogueAsOf column).
+    -Write regenerates the three literals and $CatalogueAsOf between the "BEGIN/END GENERATED IOC" marker lines.
     Exit code 0 = in sync, 1 = any problem.
 #>
 [CmdletBinding()]
@@ -132,8 +133,13 @@ function Get-ScriptIndicators([string]$Text) {
         }
         $sets[$name] = $items
     }
+    $asof = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'CatalogueAsOf' }, $true))
+    if ($asof.Count -ne 1) { throw "expected exactly one assignment to `$CatalogueAsOf in the script, found $($asof.Count)" }
+    $sets['CatalogueAsOf'] = [string]$asof[0].Right.Find($str, $true).Value
     $sets
 }
+
+function Get-CatalogueAsOf($Records) { @($Records | ForEach-Object { ConvertTo-FieldText $_.last_verified } | Sort-Object)[-1] }
 
 function Compare-Catalogue($Records, [string]$ScriptText) {
     $problems = New-Object System.Collections.Generic.List[string]
@@ -146,6 +152,8 @@ function Compare-Catalogue($Records, [string]$ScriptText) {
         foreach ($v in ($cat | Where-Object { $_ -notin $scr } | Sort-Object)) { $problems.Add("$type '$v' is in the catalogue but not in `$$name of the script") }
         foreach ($v in ($scr | Where-Object { $_ -notin $cat } | Sort-Object -Unique)) { $problems.Add("$type '$v' is in `$$name of the script but not in the catalogue (or is Retired there)") }
     }
+    $asof = Get-CatalogueAsOf $Records
+    if ($inScript['CatalogueAsOf'] -ne $asof) { $problems.Add("`$CatalogueAsOf is '$($inScript['CatalogueAsOf'])' in the script, but the newest last_verified in the catalogue is '$asof'") }
     foreach ($r in ($live | Where-Object { -not $Synced.ContainsKey($_.type) })) {
         if ($ScriptText.IndexOf($r.value, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $problems.Add("$($r.type) '$($r.value)' ($($r.id)) does not occur in the script text") }
     }
@@ -207,7 +215,7 @@ try {
     $changed = $false
     if ($Write) {
         $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-        $new = $text
+        $new = Update-Block $text 'AsOf' ("`$CatalogueAsOf = '$(Get-CatalogueAsOf $records)'" + $nl)
         foreach ($pair in @(@('IPs', 'ipv4'), @('Domains', 'domain'), @('Hashes', 'sha256'))) {
             $new = Update-Block $new $pair[0] (New-Block $pair[1] $records $nl)
         }

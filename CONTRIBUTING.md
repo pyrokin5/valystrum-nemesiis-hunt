@@ -24,15 +24,15 @@ of this project. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 1. IPs, domains and SHA-256 hashes: add a record to `data/indicators.json` (next free `IOC-` id; source URL,
    source name, dates, category, confidence, attribution, `review_status` `Current`, rule id), then run
-   `.\tools\Sync-Iocs.ps1 -Write` to regenerate the marked blocks at the top of the script and
-   `.\tools\Sync-Iocs.ps1` to check. Do not edit those blocks by hand: CI fails when they differ from the
+   `.\tools\Sync-Iocs.ps1 -Write` to regenerate the marked blocks at the top of the script (the indicator lists and
+   `$CatalogueAsOf`, the newest `last_verified` date) and `.\tools\Sync-Iocs.ps1` to check. Do not edit those blocks by hand: CI fails when they differ from the
    catalogue. Command-line or log patterns go in the `$CmdRegex` list or a rule; a catalogue record for them
    (type `command_marker`, `registry_value`, `http_header`, `guid`, `user_agent`) only checks that the value occurs in the script.
 2. Add a row to the right table in `docs/IOCS.md` with its context and source.
 3. Review: `.\tools\Test-IocFreshness.ps1` lists records past their review interval (exploitation sources and
    tunnel hosts 24 h, payload and C2 IPs 72 h, other domains 7 days; hashes and behaviour only when new
    information arrives). `-Update` marks them `NeedsReview`. After checking a source again, set
-   `last_verified` and `review_status`; use `Historical` to keep an old indicator for retrospective hunting, and
+   `last_verified` and `review_status` (then run `Sync-Iocs.ps1 -Write`, so `$CatalogueAsOf` follows); use `Historical` to keep an old indicator for retrospective hunting, and
    `Retired` only to take one out of the script. A record may carry an optional `expires` date (YYYY-MM-DD), for
    example a scanner IP on a shared cloud or mobile range: from that date on it is listed for review whatever its category.
 4. Add a test case in `tests/Hunt.Tests.ps1` if it is a command-line or log pattern, including a

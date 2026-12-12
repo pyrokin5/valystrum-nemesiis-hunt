@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-12
+
+### Added
+- Run columns in every CSV and JSON row, after the existing ones: `ToolVersion`, `RunId` (a new GUID per run), `RunStartUTC`, `RunEndUTC`, `HuntSinceUTC` (UTC, ISO 8601 with `Z`) and `CatalogueAsOf` (the newest `last_verified` date in `data/indicators.json`). Rows from many servers and runs can be merged and told apart.
+- A one-line JSON summary as the last line of standard output: `verdict`, `exitCode` (the code `-ExitCode` gives, also when it is not used), `high`, `medium`, `exposure`, `gaps`, `partial`, `excludedRules`, `host`, `version`, `runId` and `report` (the CSV path). It stays within 1,000 characters (N-able accepts 1,000 characters of output, Intune Remediations 2,048, ConfigMgr Run Scripts 4 KB): a long rule list is shortened first, then the start of the report path.
+- `-JsonLines`: the findings as JSON Lines (`.jsonl` next to the CSV; UTF-8 without BOM, LF line ends), one finding per line with `RecordType` `Finding`, then one `Summary` line with the summary fields and the list of coverage gaps.
+- `-ExcludeRule`: leaves the findings of a known-noisy rule out of the report, the counts and the exit code. Each excluded rule gets an Info row with how many findings it left out and how many were High, the console warns when High findings were left out, and the coverage table lists the excluded rules. Rule IDs are checked (`NEM-<AREA>-<3 digits>`).
+- `-MaxMinutes`: a run-time budget for tools that stop a script after a fixed time (Defender Live Response 10 minutes, Velociraptor 600 seconds by default, Intune 30 minutes, ConfigMgr Run Scripts one hour). 30 seconds are kept back for the report. A step that would start after the budget is used up is skipped; the IIS log pass and the Temp, web-root and compile-cache walks stop part-way. Skipped and stopped steps, and the sources they read, are coverage gaps: the exit code is 3 when nothing else was found, the summary says `"partial":true` and the console prints `PARTIAL RUN`.
+- 32-bit PowerShell on 64-bit Windows (Intune runs platform scripts in a 32-bit host unless told otherwise) now starts the same hunt again in 64-bit PowerShell, with the same parameters and working folder, and passes its exit code on. When that is not possible (no script file, or a command line that would be too long), the run goes on in 32-bit with a warning and a coverage gap.
+
+### Changed
+- `tools/Sync-Iocs.ps1` also writes `$CatalogueAsOf` into the script, and check mode (and so CI) fails when it is not the newest `last_verified` date in the catalogue.
+
 ## [2.4.1] - 2026-12-12
 
 ### Added

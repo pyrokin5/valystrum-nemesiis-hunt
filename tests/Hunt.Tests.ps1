@@ -2603,3 +2603,210 @@ Describe '2.4.1 exposure, IIS tampering and IIS2Bleed' {
         }
     }
 }
+
+Describe '2.5.0 fleet output and run control' {
+    BeforeAll {
+        $script:Ast250 = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+        # A function of the script outside the dot-sourced region, by name.
+        function Get-ScriptFunctionText([string]$Name) {
+            $f = $script:Ast250.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
+            if (-not $f) { throw "function $Name not found in the script" }
+            $f.Extent.Text
+        }
+        $script:Row250 = [pscustomobject]@{ Severity = 'Medium'; Check = 'c'; Detail = "line one`nline two"; EvidenceType = 'Context'; Confidence = 'Low'; RuleId = 'NEM-HTTP-005'; TimestampUTC = ''; SourceFile = ''; SourceLineNumber = ''; SourceIP = ''; HttpMethod = ''; HttpStatus = ''; MatchedIndicators = ''; CorrelationId = ''; RecommendedAction = 'review'; Host = 'H'; Tool = 'T' }
+        $script:Run250 = try { New-RunInfo -Version '2.5.0' -RunId 'run-1' -Start ([datetime]::new(2026, 12, 12, 9, 0, 0, [DateTimeKind]::Utc)) -End ([datetime]::new(2026, 12, 12, 9, 7, 30, [DateTimeKind]::Utc)) -Since ([datetime]::new(2026, 12, 8, 0, 0, 0, [DateTimeKind]::Utc)) -CatalogueAsOf '2026-12-12' } catch { $null }
+    }
+
+    Context '#18 run columns' {
+        It 'writes times as UTC ISO 8601 with Z' {
+            ConvertTo-UtcText ([datetime]::new(2026, 12, 8, 0, 0, 0, [DateTimeKind]::Utc)) | Should -Be '2026-12-08T00:00:00Z'
+            $local = [datetime]::new(2026, 12, 8, 12, 0, 0, [DateTimeKind]::Local)
+            ConvertTo-UtcText $local | Should -Be $local.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        }
+        It 'holds the six run values in order' {
+            @($Run250.Keys) | Should -Be @('ToolVersion', 'RunId', 'RunStartUTC', 'RunEndUTC', 'HuntSinceUTC', 'CatalogueAsOf')
+            $Run250.RunEndUTC | Should -Be '2026-12-12T09:07:30Z'
+            $Run250.HuntSinceUTC | Should -Be '2026-12-08T00:00:00Z'
+        }
+        It 'appends them after RecommendedAction and keeps the existing columns first (<Kind>)' -ForEach @(@{ Kind = 'CSV'; Csv = $true }, @{ Kind = 'JSON'; Csv = $false }) {
+            $r = (Get-ReportRows @($Row250) $Csv $Run250)[0]
+            $names = @($r.PSObject.Properties.Name)
+            $names[0..7] | Should -Be @('Severity', 'Check', 'Detail', 'Host', 'Tool', 'EvidenceType', 'Confidence', 'RuleId')
+            $names[-7..-1] | Should -Be @('RecommendedAction', 'ToolVersion', 'RunId', 'RunStartUTC', 'RunEndUTC', 'HuntSinceUTC', 'CatalogueAsOf')
+            $r.RunId | Should -Be 'run-1'
+            $r.CatalogueAsOf | Should -Be '2026-12-12'
+        }
+        It 'adds no run columns without run values' {
+            @((Get-ReportRows @($Row250) $true)[0].PSObject.Properties.Name)[-1] | Should -Be 'RecommendedAction'
+        }
+    }
+
+    Context '#19 summary line' {
+        It 'gives <Verdict> and exit code <Code>' -ForEach @(
+            @{ High = 1; Medium = 3; Exposure = 1; Gaps = @('x'); Verdict = 'High'; Code = 2 }
+            @{ High = 0; Medium = 2; Exposure = 1; Gaps = @(); Verdict = 'Medium'; Code = 1 }
+            @{ High = 0; Medium = 0; Exposure = 1; Gaps = @('x'); Verdict = 'Exposure'; Code = 4 }
+            @{ High = 0; Medium = 0; Exposure = 0; Gaps = @('not elevated'); Verdict = 'CoverageGap'; Code = 3 }
+            @{ High = 0; Medium = 0; Exposure = 0; Gaps = @(); Verdict = 'NoIndicators'; Code = 0 }
+        ) {
+            $c = [pscustomobject]@{ High = $High; Medium = $Medium; Exposure = $Exposure }
+            $s = Get-RunSummary -Counts $c -Gaps $Gaps -Partial $false -Excluded @() -Run $Run250 -Report 'C:\IR\r.csv'
+            $s.verdict | Should -Be $Verdict
+            $s.exitCode | Should -Be $Code
+            $s.gaps | Should -Be @($Gaps).Count
+        }
+        It 'is one line of JSON, verdict first and report last' {
+            $c = [pscustomobject]@{ High = 0; Medium = 2; Exposure = 0 }
+            $line = ConvertTo-SummaryLine (Get-RunSummary -Counts $c -Gaps @('not elevated') -Partial $true -Excluded @('NEM-HTTP-005') -Run $Run250 -Report 'C:\IR\r.csv')
+            $line | Should -Not -Match "[`r`n]"
+            $line | Should -Match '^\{"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":true,'
+            $line | Should -Match '"report":"C:\\\\IR\\\\r\.csv"\}$'
+            $o = $line | ConvertFrom-Json
+            @($o.excludedRules) | Should -Be @('NEM-HTTP-005')
+            $o.version | Should -Be '2.5.0'
+            $o.runId | Should -Be 'run-1'
+        }
+        It 'stays within 1,000 characters and keeps the verdict and counts' {
+            $c = [pscustomobject]@{ High = 1; Medium = 0; Exposure = 0 }
+            $rules = 1..60 | ForEach-Object { 'NEM-HTTP-{0:000}' -f $_ }
+            $line = ConvertTo-SummaryLine (Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded $rules -Run $Run250 -Report ('C:\' + ('d' * 900) + '\r.csv'))
+            $line.Length | Should -BeLessOrEqual 1000
+            $line | Should -Match '^\{"verdict":"High","exitCode":2,"high":1,'
+            { $line | ConvertFrom-Json } | Should -Not -Throw
+        }
+    }
+
+    Context '#21 JSON Lines' {
+        It 'writes one object per line, a final summary, LF only and no BOM' {
+            $p = Join-Path $TestDrive 'r.jsonl'
+            $rows = Get-ReportRows @($Row250, $Row250) $false $Run250
+            $c = [pscustomobject]@{ High = 0; Medium = 2; Exposure = 0 }
+            $s = Get-RunSummary -Counts $c -Gaps @('not elevated') -Partial $false -Excluded @() -Run $Run250 -Report 'C:\IR\r.csv'
+            Write-JsonLinesReport -Path $p -Rows $rows -Summary $s -GapNames @('not elevated')
+            $bytes = [IO.File]::ReadAllBytes($p)
+            ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB) | Should -BeFalse
+            @($bytes | Where-Object { $_ -eq 13 }).Count | Should -Be 0
+            $bytes[-1] | Should -Be 10
+            $lines = @([IO.File]::ReadAllText($p).TrimEnd("`n") -split "`n")
+            $lines.Count | Should -Be 3
+            $objs = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
+            $objs[0].RecordType | Should -Be 'Finding'
+            $lines[0] | Should -Match '^\{"RecordType":"Finding","Severity":"Medium",'
+            $objs[0].Detail | Should -Be "line one`nline two"
+            $objs[0].RunId | Should -Be 'run-1'
+            $objs[2].RecordType | Should -Be 'Summary'
+            $objs[2].verdict | Should -Be 'Medium'
+            @($objs[2].coverageGaps) | Should -Be @('not elevated')
+        }
+    }
+
+    Context '#22 -ExcludeRule' {
+        BeforeEach { $script:ExcludedRules = @{ 'NEM-HTTP-005' = @{ High = 0; Medium = 0; Info = 0 } } }
+        AfterEach { $script:ExcludedRules = @{} }
+        It 'suppresses only the excluded rule and counts what it suppressed' {
+            Test-SuppressedFinding 'NEM-HTTP-005' 'Medium' | Should -BeTrue
+            Test-SuppressedFinding 'NEM-HTTP-005' 'High' | Should -BeTrue
+            Test-SuppressedFinding 'NEM-HTTP-001' 'High' | Should -BeFalse
+            Test-SuppressedFinding '' 'High' | Should -BeFalse
+            $r = @(Get-ExclusionReport)
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Be 'NEM-HTTP-005: 2 finding(s) suppressed (1 High, 1 Medium, 0 Info)'
+            $r[0].High | Should -Be 1
+        }
+        It 'is applied by Add-Finding before anything is recorded' {
+            . ([scriptblock]::Create((Get-ScriptFunctionText 'Add-Finding')))
+            $Findings = New-Object System.Collections.Generic.List[object]
+            $script:MaxFindings = 20000; $script:FindingsTruncated = $false
+            Add-Finding 'IIS rule NEM-HTTP-005: x' 'Medium' 'd' -RuleId 'NEM-HTTP-005' 6>$null
+            Add-Finding 'IIS rule NEM-HTTP-001: x' 'Medium' 'd' -RuleId 'NEM-HTTP-001' 6>$null
+            $Findings.Count | Should -Be 1
+            $Findings[0].RuleId | Should -Be 'NEM-HTTP-001'
+            $script:ExcludedRules['NEM-HTTP-005'].Medium | Should -Be 1
+        }
+        It 'accepts only well-formed rule IDs' {
+            $p = $Ast250.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'ExcludeRule' }
+            $rx = ($p.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidatePattern' }).PositionalArguments[0].Value
+            foreach ($ok in 'NEM-HTTP-005', 'NEM-ARTEX-004', 'nem-iis-001') { $ok | Should -Match $rx }
+            foreach ($bad in 'HTTP-005', 'NEM-HTTP-5', 'NEM-HTTP-005;x', 'NEM-HTTP-*') { $bad | Should -Not -Match $rx }
+        }
+    }
+
+    Context '#20 64-bit relaunch' {
+        BeforeAll { . ([scriptblock]::Create((Get-ScriptFunctionText 'Get-RelaunchCommand'))) }
+        It 'builds a command that sets the folder, quotes values and passes the exit code' {
+            $b = [ordered]@{ Since = [datetime]'2026-12-01T10:00:00'; LogPath = @('C:\l1', "C:\l'2"); Json = [switch]$true; ExitCode = [switch]$true; MaxMinutes = 8; OutDir = 'C:\IR' }
+            $c = Get-RelaunchCommand "C:\a b\it's.ps1" 'C:\work dir' $b
+            $c | Should -Match "^Set-Location -LiteralPath 'C:\\work dir'; & 'C:\\a b\\it''s\.ps1' "
+            $c | Should -Match "-LogPath 'C:\\l1','C:\\l''2'"
+            $c | Should -Match '-Json:\$true'
+            $c | Should -Match '-MaxMinutes 8'
+            $c | Should -Match "-Since '2026-12-01T10:00:00\.0000000'"
+            $c | Should -Match '; exit \$LASTEXITCODE$'
+            Get-RelaunchCommand 'C:\s.ps1' 'C:\' @{ Json = [switch]$true } | Should -Match '; exit 0$'
+        }
+        It 'round-trips the parameters through a real child PowerShell' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path $TestDrive 'relaunch'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $stub = Join-Path $dir "stub o'brien.ps1"
+            $body = $Ast250.ParamBlock.Extent.Text + "`n" + '[pscustomobject]@{ Since = $Since.ToString(''o''); LogPath = @($LogPath); Json = [bool]$Json; ExcludeRule = @($ExcludeRule); MaxMinutes = $MaxMinutes; OutDir = $OutDir; Cwd = (Get-Location).Path } | ConvertTo-Json -Compress' + "`nif (`$ExitCode) { exit 7 }`n"
+            [IO.File]::WriteAllText($stub, $body)
+            $b = [ordered]@{ Since = [datetime]'2026-12-01T10:00:00'; LogPath = @('C:\l 1', "C:\l'2"); Json = [switch]$true; ExcludeRule = @('NEM-HTTP-005'); MaxMinutes = 8; OutDir = "C:\out 'x'"; ExitCode = [switch]$true }
+            $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-RelaunchCommand $stub $dir $b)))
+            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc
+            $LASTEXITCODE | Should -Be 7
+            $o = ($out | Select-Object -Last 1) | ConvertFrom-Json
+            $o.Since | Should -Be '2026-12-01T10:00:00.0000000'
+            @($o.LogPath) | Should -Be @('C:\l 1', "C:\l'2")
+            $o.Json | Should -BeTrue
+            @($o.ExcludeRule) | Should -Be @('NEM-HTTP-005')
+            $o.MaxMinutes | Should -Be 8
+            $o.OutDir | Should -Be "C:\out 'x'"
+            $o.Cwd | Should -Be $dir
+        }
+    }
+
+    Context '#23 -MaxMinutes' {
+        AfterEach { $script:BudgetMs = 0; $script:BudgetSteps.Clear(); $script:BudgetCheckLines = 50000; $script:LogReadIssues.Clear() }
+        It 'never runs out without a budget' {
+            $script:BudgetMs = 0
+            Test-OverBudget '7. Event logs' | Should -BeFalse
+            Start-Step '7. Event logs' 6>$null | Should -BeTrue
+            $script:BudgetSteps.Count | Should -Be 0
+        }
+        It 'skips a step once the budget is used up, and records it once' {
+            $script:BudgetMs = 1; Start-Sleep -Milliseconds 5
+            Start-Step '7. Event logs' 6>$null | Should -BeFalse
+            Test-OverBudget '7. Event logs' | Should -BeTrue
+            @($script:BudgetSteps) | Should -Be @('7. Event logs')
+        }
+        It 'reads no further log files once the budget is used up' {
+            $dir = Join-Path $TestDrive 'budgetlogs'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $hdr = "#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip cs(User-Agent) sc-status sc-substatus sc-win32-status time-taken"
+            foreach ($n in 'u_ex1.log', 'u_ex2.log') { Set-Content -LiteralPath (Join-Path $dir $n) -Value @($hdr, '2026-12-10 10:00:00 10.0.0.5 GET /a.aspx%u201c - 443 203.0.113.9 x 200 0 0 5') }
+            $script:BudgetMs = 1; Start-Sleep -Milliseconds 5
+            $Captured.Clear()
+            [void](Invoke-IisLogScan -Files @(Get-ChildItem $dir) -Since ([datetime]'2026-12-08'))
+            @($Captured | Where-Object { $_.Detail -match '203\.0\.113\.9' }).Count | Should -Be 0
+            ($script:LogReadIssues -join ' ') | Should -Match '2 file\(s\) not read: the -MaxMinutes budget ran out'
+            @($script:BudgetSteps) | Should -Contain '6. IIS and HTTPERR logs'
+        }
+        It 'stops part-way through a log file' {
+            $p = Join-Path $TestDrive 'long.log'
+            $lines = @('#Fields: date time c-ip cs-uri-stem sc-status') + (1..30 | ForEach-Object { "2026-12-10 10:00:00 203.0.113.9 /p$_ 200" })
+            Set-Content -LiteralPath $p -Value $lines
+            $script:BudgetCheckLines = 10; $script:BudgetMs = 1; Start-Sleep -Milliseconds 5
+            $recs = @(ConvertFrom-W3CLogFile $p ([datetime]'2026-12-08'))
+            $recs.Count | Should -BeLessThan 30
+            ($script:LogReadIssues -join ' ') | Should -Match 'long\.log: stopped at line \d+: the -MaxMinutes budget ran out'
+        }
+        It 'turns skipped steps into coverage gaps for their own sources only' {
+            $src = @('IIS W3C logs', 'HTTPERR logs', 'IIS exploit headers (X-Cmd, X-P)', 'Security 4688 process events', 'Temporary ASP.NET Files')
+            $rows = @(Get-BudgetCoverageRows @('6. IIS and HTTPERR logs') $src)
+            $rows.Source | Should -Contain 'Step 6. IIS and HTTPERR logs'
+            $rows.Source | Should -Contain 'IIS W3C logs'
+            $rows.Source | Should -Contain 'IIS exploit headers (X-Cmd, X-P)'
+            $rows.Source | Should -Not -Contain 'Security 4688 process events'
+            $rows.Source | Should -Not -Contain 'Temporary ASP.NET Files'
+            ($rows | Where-Object Source -eq 'IIS W3C logs').Detail | Should -Match 'MaxMinutes'
+        }
+    }
+}

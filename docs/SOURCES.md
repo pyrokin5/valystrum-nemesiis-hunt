@@ -4,6 +4,8 @@ This page lists every source behind the indicators and checks in this repository
 one is used, and the rules for trusting it. Nothing here was taken from memory or from a
 single summary: each page or file was downloaded and compared with the script.
 
+**Last verified: 2026-12-12 (seventh pass, release 2.5.0):** for the fleet options, Microsoft Learn's pages on Intune platform scripts and Remediations, ConfigMgr Run Scripts and Defender Live Response (portal and API), Velociraptor's pages on hunting and resource limits, N-able's script FAQ and the JSON Lines format were read on 2026-12-12. No indicator changes.
+
 **Last verified: 2026-12-12 (sixth pass, release 2.4.1):** for the workaround, IIS configuration and IIS2Bleed checks, Microsoft's Security blog of 2026-12-11 (workaround 4c), its 2022 posts on IIS modules, five SigmaHQ rules, two Elastic prebuilt rules, Elastic's IIS2Bleed detection and Splunk's 2282 detection were read on 2026-12-12. No new indicator values.
 
 **Last verified: 2026-12-12 (fifth pass, release 2.4.0):** for the new compile-cache, 4663, HTTPERR and 1316 checks, Huntress's Sigma and YARA gists, Elastic's `.compiled` hunt and 1316 advice, OffSeq's log hunter and Microsoft Learn's page on HTTP Server API error logging were read on 2026-12-12. No new indicator values.
@@ -108,6 +110,20 @@ beacon persistence.
 | [Tenable FAQ](https://www.tenable.com/blog/cve-2026-142748-nemesiis-faq-remote-code-execution-in-microsoft-iis-asp-net-framework) | Context only (no indicators). Its "not yet exploited" line is out of date: see MSRC |
 | [Truesec](https://www.truesec.com/hub/blog/iis2bleed-cve-2026-145705), [Kudelski](https://kudelskisecurity.com/research/iis2bleed) | Context for IIS2Bleed (CVE-2026-145705): leaks `web.config`, including an explicit `machineKey`, over HTTP/2 or HTTP/3; no exploitation reported as of 2026-12-10; no indicators. Not used for the script: the log pattern and registry values come partly from a summary of Kudelski's page |
 | [HawkEye](https://hawk-eye.io/2026/12/nemesiis-patching-does-not-close-this-one/), [Prophet Security](https://www.prophetsecurity.ai/blog/nemesiis) | Cross-checks of machine-key theft and patch-then-rotate advice |
+
+## Deployment tools and output formats (fleet options)
+
+These pages set the limits behind `-MaxMinutes`, the summary line, `-JsonLines` and the 64-bit restart. They hold no indicators.
+
+| Source | Used for |
+|---|---|
+| [Microsoft Learn: PowerShell scripts in Intune](https://learn.microsoft.com/en-us/intune/device-management/tools/run-powershell-scripts-windows) | Platform scripts run in a 32-bit PowerShell host unless "Run script in 64-bit PowerShell host" is Yes, time out after 30 minutes and must be under 200 KB: the 64-bit restart |
+| [Microsoft Learn: Remediations](https://learn.microsoft.com/en-us/intune/device-management/tools/deploy-remediations) | Output is limited to 2,048 characters, and only exit code 1 means the issue was detected |
+| [Microsoft Learn: ConfigMgr Run Scripts](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/create-deploy-scripts) | Output is truncated to 4 KB and shown as structured JSON when it is JSON; scripts time out after one hour |
+| [Microsoft Learn: Defender live response](https://learn.microsoft.com/en-us/defender-endpoint/live-response) and [its API](https://learn.microsoft.com/en-us/defender-endpoint/api/run-live-response) | Commands have a 10-minute limit (getfile, findfile and run 30 minutes in the portal); the API's RunScript times out after 10 minutes |
+| [Velociraptor: hunting](https://docs.velociraptor.app/docs/hunting/) and [resource limits](https://docs.velociraptor.app/docs/artifacts/resources/) | A collection times out after 600 seconds by default; offline collections have no timeout by default |
+| [N-able N-sight: script FAQs](https://documentation.n-able.com/remote-management/userguide/Content/faqs3.htm) | Standard output is shown up to 255 characters and script output is accepted up to 1,000 characters: the summary line's limit |
+| [JSON Lines](https://jsonlines.org/) | UTF-8, one JSON value per line, `\n` as the line end, a newline after the last line recommended |
 
 ## What was checked in 1.1.0
 
