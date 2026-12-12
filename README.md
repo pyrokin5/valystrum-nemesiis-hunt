@@ -5,7 +5,7 @@ remote code execution vulnerability in classic ASP.NET on the .NET Framework, re
 
 The script checks a Windows IIS server for signs of exploitation, persistence, data exfiltration
 and stolen ASP.NET machine keys, using indicators published by Field Effect, Rapid7, Huntress, Sophos, Acronis, Bitdefender, N-able, Microsoft, HoneyLabs, Hudson Rock, Elastic, Lupovis, Cynet, Arctic Wolf and others
-(December 9–12, 2026; the full list is in [docs/SOURCES.md](docs/SOURCES.md)). It changes nothing on the server. Its only output is a CSV report (and, with `-Json`, a JSON report beside it).
+(December 9–12, 2026; the full list is in [docs/SOURCES.md](docs/SOURCES.md)). It changes nothing on the server. Its only output is a CSV report (and, with `-Json` or `-JsonLines`, a JSON or JSON Lines report beside it) and a one-line summary on standard output.
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -62,7 +62,7 @@ checked, and where the sources disagree is in [docs/SOURCES.md](docs/SOURCES.md)
 ## Requirements
 
 - Windows Server 2012 R2 or later (or Windows 10/11) with IIS
-- Windows PowerShell 5.1 or PowerShell 7, **64-bit**
+- Windows PowerShell 5.1 or PowerShell 7, **64-bit** (started from 32-bit Windows PowerShell, the script restarts itself in 64-bit)
 - Run **as Administrator** (Security log, other users' profiles, HKLM)
 
 Optional, but strongly improves coverage if it was enabled **before** the attack:
@@ -87,23 +87,30 @@ Options:
 
 # Analyse logs collected from another server, on a workstation without IIS (also writes JSON)
 .\src\Valystrum-NemesIIS-Hunt.ps1 -LogPath C:\Collected\web01-logs -OnlyIisLogs -Json -OutDir C:\IR
+
+# From a fleet tool with a 10-minute limit: exit code, JSON Lines and a time budget
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Valystrum-NemesIIS-Hunt.ps1 -ExitCode -JsonLines -MaxMinutes 8
 ```
 
 Offline mode (`-LogPath` with `-OnlyIisLogs`) runs the same parser, normalization and `NEM-HTTP-*`
 rules over collected W3C and HTTPERR logs, performs no host inspection and makes no network
-connections. Paths are traversed with bounded depth, reparse points are skipped and network/remote
+connections (unless `-CheckUpdate` is added). Paths are traversed with bounded depth, reparse points are skipped and network/remote
 paths are flagged.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `-Since` | `2026-12-08` | Start of the hunt window, in local time (IIS log times are UTC and are converted before comparing) |
-| `-OutDir` | current folder | Where the CSV (and optional JSON) report is written |
+| `-OutDir` | current folder | Where the CSV (and optional JSON or JSON Lines) report is written |
 | `-ExitCode` | off | Set the exit code for RMM tools (see below) |
 | `-PrivateIocFile` | none | Local JSON file with your own SHA-256 indicators, `{"sha256": ["<64 hex>", ...]}` |
 | `-CorrelationMinutes` | `15` | Window for grouping related suspicious requests from one IP (NEM-CORR-001) |
 | `-Json` | off | Also write a JSON report next to the CSV |
 | `-LogPath` | none | One or more folders of previously collected IIS/HTTPERR logs to analyse (offline; IIS not required). `.log`, `.gz` and `.zip` files are read |
 | `-OnlyIisLogs` | off | Run only the log-detection engine; skip all host inspection. Without `-LogPath` it still reads the IIS config, only to find each site's log folder |
+| `-JsonLines` | off | Also write the findings as JSON Lines (`.jsonl`) next to the CSV, ending with a summary line |
+| `-ExcludeRule` | none | Rule IDs to leave out of the report and the exit code, for example `NEM-HTTP-005` (see [Fleet tools](#fleet-tools)) |
+| `-MaxMinutes` | `0` (no limit) | Run-time budget in minutes (1-1440) for tools that stop a script after a fixed time (see [Fleet tools](#fleet-tools)) |
+| `-CheckUpdate` | off | Ask GitHub whether a newer release exists. The only network connection the script makes (see [Is this the latest version?](#is-this-the-latest-version)) |
 
 To run it on several servers:
 
@@ -129,6 +136,13 @@ console keeps the operator's raw view; the CSV formula-injection guard covers ev
 behind each `NEM-*` finding is documented in
 [docs/IOCS.md](docs/IOCS.md#behavioural-detection-rules-engineering-heuristics).
 
+Every row also says which run it came from, in six columns after `RecommendedAction`: `ToolVersion, RunId,
+RunStartUTC, RunEndUTC, HuntSinceUTC, CatalogueAsOf`. Times are UTC (`2026-12-12T09:07:30Z`), `RunId` is a new GUID for
+each run, and `CatalogueAsOf` is the date the built-in indicator lists were last checked against their sources. The
+columns come last, so existing consumers keep working, and rows from many servers and runs can be merged. `-JsonLines`
+writes the same rows as JSON Lines (`.jsonl`: UTF-8 without BOM, one object per line with `RecordType` `Finding`), followed
+by one `Summary` line that also lists the coverage gaps.
+
 | Severity | Meaning | Action |
 |---|---|---|
 | **High** | Matches a published indicator or a strong artifact | Investigate urgently as a likely compromise (high-urgency, not proof) |
@@ -141,6 +155,20 @@ Patch and configuration findings (a missing update, an old `System.Web.dll` in a
 
 `-PrivateIocFile C:\IR\private.json` adds your own SHA-256 hashes to the built-in ones. The file must be local (no share, no URL), at most 1 MB, and every entry must be 64 hex characters. A bad file stops the run, so a typo cannot give a false all-clear. The hashes are checked on the same files as the built-in ones (service binaries, dropped files, temp and shared folders, generated ASP.NET files), not on the whole disk. Keep the file out of this repository.
 
+### Is this the latest version?
+
+Indicators change quickly, and an old copy misses the new ones. Two checks help:
+
+- Without any network access, the report has an Info row (and the console a yellow line at the end) when the built-in
+  indicator lists were last checked more than 14 days ago. That date is the `CatalogueAsOf` column.
+- `-CheckUpdate` asks GitHub for the latest release (`api.github.com/repos/valystrum/Valystrum-NemesIIS-Hunt/releases/latest`)
+  and reports whether this copy is up to date, older or newer, with a link to the releases page. It is off by default and
+  it is the only network connection the script makes: the request carries a User-Agent with the script's version, and
+  GitHub sees the server's IP address. When GitHub cannot be reached (no internet, a proxy or a firewall) the report says
+  it could not check. The result is never a finding that changes the exit code. GitHub allows 60 requests an hour from
+  one IP address without a login, so on many servers behind one address, check from one machine instead. The summary
+  line's `latestVersion` holds the latest release found.
+
 ### Exit codes for RMM tools
 
 Add `-ExitCode` and run the script with `powershell.exe -File` (not `Invoke-Command -FilePath`, which drops the code):
@@ -150,12 +178,13 @@ Add `-ExitCode` and run the script with `powershell.exe -File` (not `Invoke-Comm
 | 0 | No indicators, not exposed, everything could be read |
 | 1 | Medium indicators: review |
 | 2 | High indicators: investigate urgently as a likely compromise (not proof) |
-| 3 | No indicators, but something could not be read (see the coverage gaps) |
+| 3 | No indicators, but something could not be read (see the coverage gaps), or the run was cut short by `-MaxMinutes` |
 | 4 | No indicators, but exposed: unpatched, or a setting that can disable the fix or undo Microsoft's workaround |
 
-An indicator outranks exposure, and exposure outranks a coverage gap. Without `-ExitCode` the exit code is unchanged.
+An indicator outranks exposure, and exposure outranks a coverage gap. Findings left out with `-ExcludeRule` do not count. Without `-ExitCode` the exit code is unchanged.
 
-A coverage gap (exit code 3) is one of: the run was not elevated, there were no process-creation (4688) events in the
+A coverage gap (exit code 3) is one of: the run was not elevated, it ran in 32-bit PowerShell and could not restart in
+64-bit, `-MaxMinutes` cut it short, there were no process-creation (4688) events in the
 window (process auditing is then off), no IIS log file was read, HTTPERR logging or IIS request logging is switched off, or a source that
 exists could not be read (access denied, a read error, a log file or archive that could not be opened or was cut off at
 the record limit). Logging switched off is also a Medium finding, so the exit code is then 1. A source that a
@@ -165,6 +194,36 @@ events at all is listed as `Not configured` (file and registry auditing is not s
 change the exit code either; neither does the IIS configuration log, which is off by default.
 
 The report never contains secret values, only which kind of secret was found and where.
+
+### Fleet tools
+
+For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
+
+- **Summary line.** The last line the script writes to standard output is one line of JSON, at most 1,000 characters:
+
+  ```json
+  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"excludedRules":[],"host":"WEB01","version":"2.5.0","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
+  ```
+
+  `verdict` is `High`, `Medium`, `Exposure`, `CoverageGap` or `NoIndicators`, and `exitCode` is the code `-ExitCode` gives,
+  also when it is not used. Tools keep only part of a script's output (Intune Remediations 2,048 characters, ConfigMgr Run
+  Scripts 4 KB, N-able 1,000 characters, of which it shows 255). Their documentation does not say which part, so check
+  what yours shows. The summary is also the last line of the `-JsonLines` file.
+- **64-bit.** Intune runs platform scripts in 32-bit PowerShell unless "Run script in 64-bit PowerShell host" is set to
+  Yes. 32-bit PowerShell on 64-bit Windows sees a redirected System32 and registry, so the script starts the same hunt
+  again in 64-bit PowerShell, with the same parameters and working folder, and passes its exit code on. If it cannot (for
+  example when it was not started from a file), it runs on with a warning and a coverage gap.
+- **Time limits.** Defender Live Response stops a script after 10 minutes, Velociraptor after 600 seconds by default,
+  Intune after 30 minutes and ConfigMgr Run Scripts after one hour. With `-MaxMinutes` the script skips the steps it has no
+  time left for and still writes its report (30 seconds are kept back for that). A step that has started runs to its end,
+  except the IIS log pass and the file walks, which stop part-way, so set it a little under the limit: `-MaxMinutes 8` for
+  10 minutes. Skipped and stopped steps are coverage gaps (exit code 3 when nothing else was found), the summary says
+  `"partial":true`, and the console prints `PARTIAL RUN`.
+- **Known noise.** `-ExcludeRule NEM-HTTP-005` leaves one rule's findings out of the report, the counts and the exit code.
+  An Info row per rule says how many findings it left out and how many were High, and the console warns when a High
+  finding was left out.
+- **Intune Remediations** treat only exit code 1 as "issue detected", so the script's 2, 3 and 4 do not start a
+  remediation script. Read the summary line or the report instead.
 
 ## If there are High findings
 
@@ -192,7 +251,7 @@ The report never contains secret values, only which kind of secret was found and
 - Indicators change quickly. IPs, domains and hashes are kept in `data/indicators.json` with their source, dates
   and review state; `tools/Test-IocFreshness.ps1` lists the ones due for review (it never removes one) and
   `tools/Sync-Iocs.ps1 -Write` regenerates the blocks at the top of the script. The script itself never reads
-  the catalogue and makes no network connection.
+  the catalogue and makes no network connection unless `-CheckUpdate` is given.
 - A single IP or domain match is reported at Moderate confidence: addresses change hands and hosting is shared.
   A hash match confirms the file (`ConfirmedArtifact`), not which vulnerability brought it.
 - The indicators from the 360 report (Weaxor and Sorry ransomware cases) are third-party and were not independently
@@ -231,7 +290,10 @@ The report never contains secret values, only which kind of secret was found and
   `Not available` by design, so exit code 3 (coverage gaps) is expected there.
 - Behavioural `NEM-HTTP-*` and `NEM-CORR-001` findings are engineering heuristics, not vendor
   signatures: they flag an exploitation *attempt* for review, not a confirmed compromise. Tune or
-  disable a rule if a specific application trips it.
+  disable a rule if a specific application trips it (`-ExcludeRule`, after checking it on that server).
+- `-MaxMinutes` is a best effort. A step that has started is not interrupted (reading the event logs of a busy server can
+  take minutes); only the IIS log pass and the Temp, web-root and compile-cache walks stop part-way, and listing a very
+  large Temp folder is not interrupted either. A partial run is a coverage gap, never a clean result.
 
 ## Repository layout
 

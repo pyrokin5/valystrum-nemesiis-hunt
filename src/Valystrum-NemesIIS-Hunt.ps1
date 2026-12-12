@@ -12,7 +12,8 @@
     against indicators published by Field Effect, Rapid7 and Tenable (Dec 9-10, 2026).
     Step 9 checks for data exfiltration and stolen ASP.NET machine keys / secrets.
 
-    The script changes NOTHING on the system. Its only write is the CSV report.
+    The script changes NOTHING on the system. Its only writes are the report files in -OutDir.
+    It makes no network connection, unless -CheckUpdate is given.
 
 .PARAMETER Since
     Start of the hunt window. Default 2026-12-08 (patch release; exploitation began Dec 9).
@@ -26,17 +27,36 @@
 
 .PARAMETER ExitCode
     Set the process exit code for RMM tools (run it with powershell.exe -File): 0 clean, 1 Medium indicators, 2 High indicators (urgent, not proof of compromise),
-    3 no indicators but something could not be read, 4 no indicators but exposed (unpatched or a setting that can disable the fix).
+    3 no indicators but something could not be read (including a run cut short by -MaxMinutes), 4 no indicators but exposed (unpatched or a setting that can disable the fix).
+
+.PARAMETER JsonLines
+    Also write the findings as JSON Lines (.jsonl next to the CSV): one finding per line, then one summary line.
+
+.PARAMETER ExcludeRule
+    Rule IDs to leave out of the report, for example NEM-HTTP-005 when one rule is known noise on this server. The report
+    still says how many findings each excluded rule suppressed, and how many of them were High. The exit code ignores them.
+
+.PARAMETER CheckUpdate
+    Ask GitHub for the latest release and report whether this copy is up to date. This is the only network connection
+    the script makes, and only with this switch: the request carries a User-Agent with the script's version, and GitHub
+    sees the server's IP address. When GitHub cannot be reached the report says so; the exit code never changes.
+
+.PARAMETER MaxMinutes
+    Run-time budget in minutes for tools that stop a script after a fixed time (0 = no limit). Steps that would start after
+    the budget is used up are skipped, and the log and file walks stop part-way; the report is still written, the skipped
+    sources are listed as coverage gaps and the summary says partial. A step that has started is not interrupted, except the walks.
 
 .EXAMPLE
     # Elevated 64-bit Windows PowerShell:
     Set-ExecutionPolicy -Scope Process Bypass -Force
     .\Valystrum-NemesIIS-Hunt.ps1
     .\Valystrum-NemesIIS-Hunt.ps1 -Since '2026-12-01' -OutDir C:\IR
+    # Fleet tool with a 10-minute limit: exit code, JSON Lines, and a budget that leaves time for a step that overruns
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Valystrum-NemesIIS-Hunt.ps1 -ExitCode -JsonLines -MaxMinutes 8
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.4.1
+    Version:   2.5.0
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -56,21 +76,55 @@ param(
     [int]$CorrelationMinutes = 15,
     [switch]$Json,
     [string[]]$LogPath,
-    [switch]$OnlyIisLogs
+    [switch]$OnlyIisLogs,
+    [switch]$JsonLines,
+    [ValidatePattern('^NEM-[A-Z0-9]+-\d{3}$')][string[]]$ExcludeRule,
+    [ValidateRange(0, 1440)][int]$MaxMinutes = 0,
+    [switch]$CheckUpdate
 )
 
 $ErrorActionPreference = 'Continue'
 $ScriptStart = Get-Date
-$ScriptVersion = '2.4.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.5.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
 # ----------------------------------------------------------------- prerequisites
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { Write-Warning 'Not running elevated: Security log, other users'' files and some registry keys will be skipped. Re-run as Administrator.' }
-if (-not [Environment]::Is64BitProcess -and [Environment]::Is64BitOperatingSystem) { Write-Warning '32-bit PowerShell: System32 paths are redirected. Re-run in 64-bit PowerShell.' }
+# 32-bit PowerShell on 64-bit Windows sees a redirected System32 and registry (Intune runs scripts that way unless told
+# otherwise), so the hunt starts itself again in 64-bit PowerShell with the same parameters and passes the exit code on.
+function Get-RelaunchCommand([string]$ScriptPath, [string]$WorkDir, $Bound) {
+    $q = { param($s) "'" + ([string]$s).Replace("'", "''") + "'" }
+    $parts = foreach ($k in $Bound.Keys) {
+        $v = $Bound[$k]
+        if ($v -is [switch] -or $v -is [bool]) { "-${k}:`$$(([bool]$v).ToString().ToLowerInvariant())" }
+        elseif ($v -is [datetime]) { "-$k $(& $q $v.ToString('o'))" }
+        elseif ($v -is [array]) { "-$k $((@($v) | ForEach-Object { & $q $_ }) -join ',')" }
+        elseif ($v -is [int]) { "-$k $($v.ToString([Globalization.CultureInfo]::InvariantCulture))" }
+        else { "-$k $(& $q $v)" }
+    }
+    # Without -ExitCode the script sets no code, and $LASTEXITCODE would be that of the last tool it ran.
+    "Set-Location -LiteralPath $(& $q $WorkDir); & $(& $q $ScriptPath) $($parts -join ' '); exit $(if ([bool]$Bound['ExitCode']) { '$LASTEXITCODE' } else { '0' })"
+}
+$script:Wow64Gap = $false
+if (-not [Environment]::Is64BitProcess -and [Environment]::Is64BitOperatingSystem) {
+    $ps64 = "$env:windir\sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    $enc = if ($PSCommandPath) { [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-RelaunchCommand $PSCommandPath (Get-Location -PSProvider FileSystem).ProviderPath $PSBoundParameters))) }
+    if ($enc -and $enc.Length -lt 30000 -and (Test-Path -LiteralPath $ps64)) {   # 32767 is the command-line limit
+        Write-Host '32-bit PowerShell: running the hunt again in 64-bit PowerShell.'
+        & $ps64 -NoProfile -NonInteractive -ExecutionPolicy (Get-ExecutionPolicy) -EncodedCommand $enc
+        exit $LASTEXITCODE
+    }
+    $script:Wow64Gap = $true
+    Write-Warning '32-bit PowerShell: System32 paths and the registry are redirected, and 64-bit PowerShell could not be started. Re-run in 64-bit PowerShell.'
+}
 
 # ----------------------------------------------------------------- IoCs (refanged)
+# Newest last_verified date in data/indicators.json: the indicator lists below were last checked then (report column CatalogueAsOf).
+# BEGIN GENERATED IOC AsOf (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
+$CatalogueAsOf = '2026-12-12'
+# END GENERATED IOC AsOf
 # BEGIN GENERATED IOC IPs (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
 $IocIPs = @(
     # Rapid7: exploitation source IPs
@@ -367,6 +421,19 @@ function Get-CoverageStateFromError([string]$Message) {
 # Output-cap predicate (production safety): once $Cap findings exist, only High findings still get through, so a runaway
 # log cannot produce unbounded Medium/Info output while High findings are always kept.
 function Test-FindingDropped([int]$Count, [string]$Severity, [int]$Cap) { $Count -ge $Cap -and $Severity -ne 'High' }
+# -ExcludeRule: rule ID -> suppressed findings per severity. A suppressed finding is counted, so the report can say what was left out.
+$script:ExcludedRules = @{}
+function Test-SuppressedFinding([string]$RuleId, [string]$Severity) {
+    if (-not $RuleId -or -not $script:ExcludedRules.ContainsKey($RuleId)) { return $false }
+    $script:ExcludedRules[$RuleId][$Severity]++
+    $true
+}
+function Get-ExclusionReport {
+    foreach ($k in @($script:ExcludedRules.Keys | Sort-Object)) {
+        $c = $script:ExcludedRules[$k]
+        [pscustomobject]@{ Rule = $k; High = $c.High; Text = "${k}: $($c.High + $c.Medium + $c.Info) finding(s) suppressed ($($c.High) High, $($c.Medium) Medium, $($c.Info) Info)" }
+    }
+}
 # Short, stable fingerprint of a value: first 4 bytes of its SHA-256, so redacted evidence can still be correlated.
 function Get-ShortHash([string]$Value) {
     try {
@@ -407,12 +474,14 @@ function Get-RecommendedAction([string]$EvidenceType) {
 # Projection used for both CSV and JSON export. Keeps the original columns first (backward compatible), appends the structured
 # fields, and redacts the free-text fields. $ForCsv also applies the spreadsheet formula-injection guard to EVERY text
 # column: the method, client IP and file name come straight from a log line, just like Detail.
-function Get-ReportRows($Rows, [bool]$ForCsv) {
+# $Run (New-RunInfo) adds the same run values to every row, after the other columns, so rows from many servers can be merged.
+function Get-ReportRows($Rows, [bool]$ForCsv, $Run) {
     $out = @($Rows | Select-Object Severity, Check,
         @{ n = 'Detail'; e = { Protect-Evidence ([string]$_.Detail) } },
         Host, Tool, EvidenceType, Confidence, RuleId, TimestampUTC, SourceFile, SourceLineNumber, SourceIP, HttpMethod, HttpStatus,
         @{ n = 'MatchedIndicators'; e = { Protect-Evidence ([string]$_.MatchedIndicators) } },
         CorrelationId, RecommendedAction)
+    if ($Run) { foreach ($r in $out) { foreach ($k in $Run.Keys) { $r.PSObject.Properties.Add([psnoteproperty]::new($k, $Run[$k])) } } }
     if ($ForCsv) { foreach ($r in $out) { foreach ($p in $r.PSObject.Properties) { if ($p.Value -is [string]) { $p.Value = Get-SafeCsvText $p.Value } } } }
     $out
 }
@@ -420,6 +489,87 @@ function Get-ReportRows($Rows, [bool]$ForCsv) {
 function Get-HuntExitCode($Counts, [bool]$HasGaps) {
     if ($Counts.High) { 2 } elseif ($Counts.Medium) { 1 } elseif ($Counts.Exposure) { 4 } elseif ($HasGaps) { 3 } else { 0 }
 }
+function ConvertTo-UtcText([datetime]$Time) { $Time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture) }
+function New-RunInfo([string]$Version, [string]$RunId, [datetime]$Start, [datetime]$End, [datetime]$Since, [string]$CatalogueAsOf) {
+    [ordered]@{ ToolVersion = $Version; RunId = $RunId; RunStartUTC = (ConvertTo-UtcText $Start); RunEndUTC = (ConvertTo-UtcText $End)
+        HuntSinceUTC = (ConvertTo-UtcText $Since); CatalogueAsOf = $CatalogueAsOf }
+}
+# The run's outcome for fleet tools. exitCode is the code -ExitCode sets, also when it is not used.
+function Get-RunSummary($Counts, $Gaps, [bool]$Partial, $Excluded, $Run, [string]$Report, [string]$LatestVersion) {
+    $code = Get-HuntExitCode $Counts (@($Gaps).Count -gt 0)
+    [ordered]@{
+        verdict = switch ($code) { 2 { 'High' } 1 { 'Medium' } 4 { 'Exposure' } 3 { 'CoverageGap' } default { 'NoIndicators' } }
+        exitCode = $code; high = [int]$Counts.High; medium = [int]$Counts.Medium; exposure = [int]$Counts.Exposure
+        gaps = @($Gaps).Count; partial = $Partial; excludedRules = @($Excluded)
+        host = $env:COMPUTERNAME; version = $Run.ToolVersion; latestVersion = $(if ($LatestVersion) { $LatestVersion } else { $null })
+        runId = $Run.RunId; report = $Report
+    }
+}
+# One line of JSON within $Max characters (N-able accepts 1,000 characters of output, Intune Remediations 2,048). Verdict and counts come first; when the line
+# is too long, the rule list is shortened, then the start of the report path.
+function ConvertTo-SummaryLine($Summary, [int]$Max = 1000) {
+    $s = [ordered]@{}; foreach ($k in $Summary.Keys) { $s[$k] = $Summary[$k] }
+    $rules = @($s.excludedRules); $keep = $rules.Count
+    while ($true) {
+        $line = ConvertTo-Json -InputObject $s -Compress -Depth 3
+        if ($line.Length -le $Max) { return $line }
+        if ($keep -gt 0) { $keep--; $s.excludedRules = @(@($rules | Select-Object -First $keep) + "+$($rules.Count - $keep) more"); continue }
+        $s.report = '...' + $s.report.Substring([Math]::Min($s.report.Length, $line.Length - $Max + 3))
+        return (ConvertTo-Json -InputObject $s -Compress -Depth 3)
+    }
+}
+# JSON Lines (jsonlines.org): UTF-8 without BOM, one object per line, LF, a final newline. The last line is the summary.
+function Write-JsonLinesReport([string]$Path, $Rows, $Summary, $GapNames) {
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($r in $Rows) {
+        $o = [ordered]@{ RecordType = 'Finding' }
+        foreach ($p in $r.PSObject.Properties) { $o[$p.Name] = $p.Value }
+        [void]$sb.Append((ConvertTo-Json -InputObject $o -Compress -Depth 3)).Append("`n")
+    }
+    $o = [ordered]@{ RecordType = 'Summary' }
+    foreach ($k in $Summary.Keys) { $o[$k] = $Summary[$k] }
+    $o['coverageGaps'] = @($GapNames)
+    [void]$sb.Append((ConvertTo-Json -InputObject $o -Compress -Depth 3)).Append("`n")
+    [IO.File]::WriteAllText($Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
+}
+# -CheckUpdate: the latest GitHub release (the most recent one that is not a draft or pre-release). This is the script's
+# only network connection. The reply is not trusted: only a tag that parses as a version is used, and the link shown is fixed.
+$script:ReleaseApi = 'https://api.github.com/repos/valystrum/Valystrum-NemesIIS-Hunt/releases/latest'
+$script:ReleasesUrl = 'https://github.com/valystrum/Valystrum-NemesIIS-Hunt/releases/latest'
+function Compare-HuntVersion([string]$Current, [string]$LatestTag) {
+    $c = $null; $l = $null
+    if (-not [version]::TryParse($Current, [ref]$c) -or -not [version]::TryParse(($LatestTag -replace '^v', ''), [ref]$l)) { return 'Unknown' }
+    if ($l -gt $c) { 'UpdateAvailable' } elseif ($l -eq $c) { 'UpToDate' } else { 'Newer' }
+}
+function Get-LatestRelease([string]$Version, [int]$TimeoutSec = 10) {
+    try {
+        # Windows PowerShell 5.1 may not offer TLS 1.2 by default, and GitHub requires it.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r = Invoke-RestMethod -Uri $script:ReleaseApi -Headers @{ 'User-Agent' = "Valystrum-NemesIIS-Hunt/$Version"; Accept = 'application/vnd.github+json' } -TimeoutSec $TimeoutSec -UseBasicParsing -ErrorAction Stop
+        [pscustomobject]@{ Tag = [string]$r.tag_name; Error = '' }
+    } catch { [pscustomobject]@{ Tag = ''; Error = $_.Exception.GetBaseException().Message } }
+}
+function Get-VersionCheck([string]$Current, $Release) {
+    $state = if ($Release.Error) { 'Unknown' } else { Compare-HuntVersion $Current $Release.Tag }
+    $latest = if ($state -ne 'Unknown') { $Release.Tag -replace '^v', '' } else { '' }
+    $why = if ($Release.Error) { [string]$Release.Error } else { 'the reply had no version number' }
+    if ($why.Length -gt 150) { $why = $why.Substring(0, 150) + '...' }
+    $text = switch ($state) {
+        'UpdateAvailable' { "Version $latest is available; this is $Current. Get it from $script:ReleasesUrl" }
+        'UpToDate'        { "$Current is the latest release." }
+        'Newer'           { "$Current is newer than the latest release ($latest)." }
+        default           { "Could not check for a newer version ($why). See $script:ReleasesUrl" }
+    }
+    [pscustomobject]@{ State = $state; Latest = $latest; Text = $text }
+}
+# Without any network access: how old the built-in indicator lists are ($CatalogueAsOf), -1 when the date is unknown.
+function Get-CatalogueAgeDays([string]$AsOf, [datetime]$Now) {
+    $d = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($AsOf, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { return -1 }
+    [int][Math]::Floor(($Now.Date - $d).TotalDays)
+}
+# Older than 14 days, unless -CheckUpdate just showed that no newer release exists.
+function Test-CatalogueStale([int]$AgeDays, [string]$UpdateState) { $AgeDays -gt 14 -and $UpdateState -notin 'UpToDate', 'Newer' }
 # Private SHA-256 indicators from a local JSON file (idea from PR #4). Fails loudly: silently ignoring a bad file would give false assurance.
 function Read-PrivateIocFile([string]$Path) {
     if ($Path -match '^(\\\\|[A-Za-z][A-Za-z0-9+.-]+://)') { throw 'PrivateIocFile must be a local path, not a network share or a URL.' }
@@ -993,6 +1143,35 @@ function ConvertTo-W3CTimestamp([string]$Date, [string]$Time) {
     if ([datetime]::TryParse(($Date + 'T' + $Time + 'Z'), [cultureinfo]::InvariantCulture, $styles, [ref]$ts)) { return $ts }
     $null
 }
+# -MaxMinutes: $BudgetMs is the run time allowed (0 = no limit). Steps that are over it are skipped or stopped and listed
+# in $BudgetSteps, which become coverage gaps. The clock only moves on, so every step after a skipped one is skipped too.
+$script:RunClock = [Diagnostics.Stopwatch]::StartNew()
+$script:BudgetMs = 0
+$script:BudgetSteps = New-Object System.Collections.Generic.List[string]
+$script:BudgetCheckLines = 50000   # a log file is checked against the budget every this many lines
+function Test-OverBudget([string]$Step) {
+    if (-not $script:BudgetMs -or $script:RunClock.ElapsedMilliseconds -lt $script:BudgetMs) { return $false }
+    if (-not $script:BudgetSteps.Contains($Step)) { $script:BudgetSteps.Add($Step) }
+    $true
+}
+function Start-Step([string]$Name) {
+    if (-not (Test-OverBudget $Name)) { return $true }
+    Write-Host "`n=== $($Name): skipped, the -MaxMinutes budget ran out ===" -ForegroundColor Yellow
+    $false
+}
+# Coverage sources that a skipped or stopped step leaves unread, by step number.
+$script:BudgetSources = @{ '3' = @('Defender detection history'); '6' = @('IIS W3C logs', 'HTTPERR logs', 'IIS exploit headers')
+    '7' = @('Security 4688', 'Sysmon', 'PowerShell 4104', 'IIS configuration log', 'File auditing'); '9' = @('Temporary ASP.NET Files') }
+function Get-BudgetCoverageRows($Steps, $Sources) {
+    foreach ($st in $Steps) {
+        [pscustomobject]@{ Source = "Step $st"; Detail = 'skipped or stopped part-way: the -MaxMinutes budget ran out' }
+        foreach ($src in $Sources) {
+            foreach ($p in $script:BudgetSources[($st -split '\.', 2)[0]]) {
+                if ($src.StartsWith($p)) { [pscustomobject]@{ Source = $src; Detail = "not inspected in full: the -MaxMinutes budget ran out in step $st" }; break }
+            }
+        }
+    }
+}
 # Files that were not read in full (could not be opened, failed half-way, or hit the record limit). The caller turns
 # these into a coverage gap, so an unread log is never reported as inspected.
 $script:LogReadIssues = New-Object System.Collections.Generic.List[string]
@@ -1039,6 +1218,10 @@ function Invoke-W3CStream {
         $fields = $null; $urlIdx = @(); $hdrIdx = @(); $ln = 0; $emitted = 0
         while ($null -ne ($line = $reader.ReadLine())) {
             $ln++
+            if ($script:BudgetMs -and $ln % $script:BudgetCheckLines -eq 0 -and (Test-OverBudget '6. IIS and HTTPERR logs')) {
+                $script:LogReadIssues.Add("$(Split-Path $Path -Leaf): stopped at line ${ln}: the -MaxMinutes budget ran out")
+                break
+            }
             if ($line.Length -eq 0) { continue }
             if ($line[0] -eq '#') {
                 if ($line.Length -ge 8 -and $line.Substring(0, 8) -eq '#Fields:') {
@@ -1372,7 +1555,10 @@ function Invoke-IisLogScan {
     $patCount = @{}; $patHits = @{}; $stats = @{}; $noBytes = $false; $ruleHits = @{}; $ruleMeta = @{}; $notCorrelated = 0
     $suspicious = New-Object System.Collections.Generic.List[object]
     $bleed = New-Object System.Collections.Generic.List[object]   # NEM-HTTP-009 halves, paired after the pass
+    $fileNo = 0
     foreach ($lf in $Files) {
+        if (Test-OverBudget '6. IIS and HTTPERR logs') { $script:LogReadIssues.Add("$(@($Files).Count - $fileNo) file(s) not read: the -MaxMinutes budget ran out"); break }
+        $fileNo++
         $isErr = ($lf.Name -like 'httperr*')
         $records = if ($isErr) { ConvertFrom-HttpErrLogFile $lf.FullName $Since -Prefilter $pre } else { ConvertFrom-W3CLogFile $lf.FullName $Since -Prefilter $pre }
         foreach ($rec in $records) {
@@ -1535,6 +1721,7 @@ function Add-Finding {
         [string]$RuleId,
         [hashtable]$Extra
     )
+    if (Test-SuppressedFinding $RuleId $Severity) { return }
     if (Test-FindingDropped $Findings.Count $Severity $script:MaxFindings) {
         if (-not $script:FindingsTruncated) { $script:FindingsTruncated = $true; Write-Host "  [Info] Output cap reached ($script:MaxFindings findings); further non-High findings are suppressed." -ForegroundColor DarkYellow }
         return
@@ -1605,6 +1792,16 @@ function Get-ExePath([string]$CommandLine) {
 
 Write-Host "Valystrum NemesIIS Hunt v$ScriptVersion - Copyright (c) 2026 Valystrum and contributors - MIT License" -ForegroundColor Cyan
 Write-Host "NemesIIS (CVE-2026-142748) hunt on $env:COMPUTERNAME - window $($Since.ToString('yyyy-MM-dd')) to now" -ForegroundColor Cyan
+if ($MaxMinutes) { $script:BudgetMs = [Math]::Max(30, $MaxMinutes * 60 - 30) * 1000 }   # 30 s kept back to write the report
+foreach ($r in $ExcludeRule) { $script:ExcludedRules[$r.ToUpperInvariant()] = @{ High = 0; Medium = 0; Info = 0 } }
+$versionCheck = $null
+if ($CheckUpdate) {
+    $versionCheck = Get-VersionCheck $ScriptVersion (Get-LatestRelease $ScriptVersion)
+    Add-Finding 'Version check' 'Info' $versionCheck.Text -EvidenceType Context
+}
+$catalogueAge = Get-CatalogueAgeDays $CatalogueAsOf (Get-Date)
+$catalogueStale = Test-CatalogueStale $catalogueAge $versionCheck.State
+if ($catalogueStale) { Add-Finding 'Indicator lists out of date' 'Info' "The built-in indicator lists were last checked on $CatalogueAsOf, $catalogueAge days ago: newer indicators may have been published. Check for a newer version: $script:ReleasesUrl" -EvidenceType Context }
 if ($PrivateIocFile) {
     $privateHashes = @(Read-PrivateIocFile $PrivateIocFile)
     foreach ($h in $privateHashes) { $IocHashes[$h] = 'private indicator' }
@@ -1613,6 +1810,7 @@ if ($PrivateIocFile) {
 
 if (-not $OnlyIisLogs) {   # sections 1-8 are host inspection; -OnlyIisLogs analyses collected logs only
 # ================================================================= 1. Patch status
+if (Start-Step '1. Patch status') {
 Write-Section '1. Patch status'
 $os = Get-CimInstance Win32_OperatingSystem
 Add-Finding 'Patch' 'Info' "OS: $($os.Caption) build $($os.BuildNumber)"
@@ -1658,8 +1856,10 @@ if ($afterBoot) { Add-Finding 'Patch' 'High' "Fix $($afterBoot.HotFixID -join ',
 elseif ($pending) { Add-Finding 'Patch' 'Medium' 'A restart is pending. If it belongs to the .NET update, the old System.Web.dll is still running: restart the server.' }
 Add-Finding 'Patch' 'Info' "Last boot: $($os.LastBootUpTime). Compare it with the update install time."
 Add-Finding 'Patch' 'Info' 'Also install the December Windows cumulative update (fixes the related HTTP.sys bug CVE-2026-145705 "IIS2Bleed", which can leak web.config including an explicit machineKey). Patching does not invalidate keys that already leaked: rotate them if the server was reachable over HTTP/2 or HTTP/3 before the update.'
+}   # end step 1
 
 # ================================================================= 2. Windows services
+if (Start-Step '2. Windows services') {
 Write-Section '2. Windows services'
 foreach ($e in Get-Evt -LogName 'System' -Id 7045) {
     $d = Get-EvtData $e
@@ -1684,8 +1884,10 @@ foreach ($s in Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) {
         Test-FileIoc $exe "service $($s.Name):"
     }
 }
+}   # end step 2
 
 # ================================================================= 3. Scheduled tasks, Run keys, Startup
+if (Start-Step '3. Persistence: scheduled tasks, Run keys, Startup folder') {
 Write-Section '3. Persistence: scheduled tasks, Run keys, Startup folder'
 foreach ($t in Get-ScheduledTask -ErrorAction SilentlyContinue) {
     $acts = (@($t.Actions) | ForEach-Object { ("{0} {1}" -f $_.Execute, $_.Arguments).Trim() }) -join ' ; '
@@ -1792,8 +1994,10 @@ if ($clears.Count) {
 foreach ($e in Get-Evt -LogName 'Microsoft-Windows-Windows Defender/Operational' -Id 5001, 5010, 5012) {
     Add-Finding 'Defender protection switched off' 'Medium' "$($e.TimeCreated) event $($e.Id): $(([string]$e.Message -split "`n")[0])" -EvidenceType PostExploitationActivity -Confidence Moderate -RuleId 'NEM-RANSOM-003'
 }
+}   # end step 3
 
 # ================================================================= 4. Dropped files
+if (Start-Step '4. Dropped files and hashes') {
 Write-Section '4. Dropped files and hashes'
 $fixedPaths = @(
     "$env:ProgramData\winsvc.exe", "$env:SystemDrive\Users\Public\AGHelper_x64.exe",
@@ -1839,8 +2043,11 @@ foreach ($sd in "$env:windir\System32", "$env:windir\SysWOW64") {
     }
 }
 $ransomFiles = New-Object System.Collections.Generic.List[string]   # *.wxx, *.sorry, *.tmpab in Temp and web roots, reported after section 5
-foreach ($td in $tempDirs) {
+$walked = 0
+:temps foreach ($td in $tempDirs) {
+    if (Test-OverBudget '4. Dropped files and hashes') { break }
     foreach ($f in Get-ChildItem -LiteralPath $td -Recurse -Depth 2 -File -Force -ErrorAction SilentlyContinue) {
+        if ((++$walked % 500) -eq 0 -and (Test-OverBudget '4. Dropped files and hashes')) { break temps }
         if ($f.Name -match $RansomExtRx) { $ransomFiles.Add($f.FullName) }
         $recent = ($f.LastWriteTime -ge $Since -or $f.CreationTime -ge $Since)
         if ($f.Name -match $TempNameRegex -and ($recent -or $f.Extension -in '.exe', '.dll', '.ps1', '.b64')) {
@@ -1858,6 +2065,7 @@ foreach ($d in "$env:ProgramData", "$env:SystemDrive\Users\Public") {
         }
     }
 }
+}   # end step 4
 
 }   # end host-inspection sections 1-4
 
@@ -1892,7 +2100,7 @@ $webConfigs = New-Object System.Collections.Generic.List[string]
 $shAspx = New-Object System.Collections.Generic.List[object]   # NEM-ARTEX-003, rated after the event logs (srv.exe)
 $logOffNotes = New-Object System.Collections.Generic.List[string]   # IIS logging switched off (coverage)
 $linePragmaPages = New-Object System.Collections.Generic.List[string]   # LinePragmas="true" (Microsoft workaround, 9c)
-if (-not $OnlyIisLogs) {   # IIS config inspection + web-shell scan are host inspection
+if (-not $OnlyIisLogs -and (Start-Step '5. Web roots and web shells')) {   # IIS config inspection + web-shell scan are host inspection
 if ($cfg) {
     foreach ($vd in $cfg.SelectNodes('//virtualDirectory')) { if ($vd.physicalPath) { $webRoots.Add([Environment]::ExpandEnvironmentVariables($vd.physicalPath)) } }
     # IIS-module persistence (Field Effect, SRA): native modules outside Windows / Program Files, or a config changed in the window
@@ -1924,8 +2132,11 @@ if ($cfg) {
 }
 $webRoots = $webRoots | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
 foreach ($r in $webRoots) { Add-Finding 'Web root scanned' 'Info' $r }
-foreach ($r in $webRoots) {
+$walked = 0
+:roots foreach ($r in $webRoots) {
+    if (Test-OverBudget '5. Web roots and web shells') { break }
     foreach ($f in Get-ChildItem -LiteralPath $r -Recurse -File -Force -ErrorAction SilentlyContinue) {
+        if ((++$walked % 500) -eq 0 -and (Test-OverBudget '5. Web roots and web shells')) { break roots }
         if ($f.Name -match $RansomExtRx) { $ransomFiles.Add($f.FullName) }
         if ($f.Name -eq 'web.config') { $webConfigs.Add($f.FullName) }
         if ($f.Name -eq 'sh.aspx') { $shAspx.Add($f) }
@@ -1986,6 +2197,7 @@ if ($logFiles.Count) { [void](Invoke-IisLogScan -Files $logFiles -Since $Since -
 
 if (-not $OnlyIisLogs) {   # event-log + live-state host inspection
 # ================================================================= 7. Event logs: process creation, PowerShell, file audit
+if (Start-Step '7. Event logs (4688, Sysmon, PowerShell, 4663)') {
 Write-Section '7. Event logs (4688, Sysmon, PowerShell, 4663)'
 # Each event log is read once. While it is read, three things are collected for section 9: harvest-command hits (9b),
 # outbound connections and cloud-metadata access (9e). A command line is kept only if it matched a harvest pattern.
@@ -2134,8 +2346,10 @@ foreach ($g in $modFail | Group-Object Dll | Select-Object -First 50) {
     $t = @($g.Group | Sort-Object Time)
     Add-Finding 'IIS module failed to load (2282)' 'Medium' "$($g.Count) event(s) for $($g.Name), $($t[0].Time) to $($t[-1].Time). A module that will not load can be a broken install, or a planted module." -EvidenceType Persistence -Confidence Low -RuleId 'NEM-IIS-002'
 }
+}   # end step 7
 
 # ================================================================= 8. Live state
+if (Start-Step '8. Live processes, connections, DNS cache') {
 Write-Section '8. Live processes, connections, DNS cache'
 $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
 $w3 = @($procs | Where-Object { $_.Name -eq 'w3wp.exe' })
@@ -2184,6 +2398,7 @@ try {
 } catch {}
 $hosts = "$env:windir\System32\drivers\etc\hosts"
 if (Select-String -LiteralPath $hosts -Pattern "$IpRegex|$DomainRegex" -Quiet -ErrorAction SilentlyContinue) { Add-Finding 'hosts file IoC' 'High' $hosts -Confidence Moderate -RuleId 'NEM-NET-001' }
+}   # end step 8
 
 }   # end host-inspection sections 7-8
 
@@ -2191,7 +2406,7 @@ if (Select-String -LiteralPath $hosts -Pattern "$IpRegex|$DomainRegex" -Quiet -E
 # Read-only. Never writes key values to the report, only which kind of secret was found where.
 Write-Section '9. Data exfiltration and stolen keys'
 
-if (-not $OnlyIisLogs) {   # 9a-9f are host inspection; 9g correlation (below) runs in every mode
+if (-not $OnlyIisLogs -and (Start-Step '9. Data exfiltration and stolen keys')) {   # 9a-9i are host inspection; 9g correlation (below) runs in every mode
 
 if ($ransomFiles.Count) {
     Add-Finding 'Encrypted files (ransomware extension)' 'High' "$($ransomFiles.Count) file(s) with a ransomware extension (.wxx Weaxor, .sorry or .tmpab) in Temp or web roots, for example $(($ransomFiles | Select-Object -First 3) -join '; ')" -EvidenceType PostExploitationActivity -Confidence High -RuleId 'NEM-RANSOM-001'
@@ -2357,8 +2572,11 @@ foreach ($x in $defExclusions) {
     if ($hit.Count) { Add-Finding 'Defender exclusion on the compile folder' 'Medium' "$x covers $($hit -join '; '). Microsoft: remove it, so Defender scans the code ASP.NET compiles there." -EvidenceType Exposure }
 }
 $cacheFiles = 0   # compiled page records and assemblies of any age, for the coverage table
-foreach ($tmp in $aspTmp) {
+$walked = 0
+:aspwalk foreach ($tmp in $aspTmp) {
+    if (Test-OverBudget '9. Data exfiltration and stolen keys') { break }
     foreach ($f in Get-ChildItem -LiteralPath $tmp -Recurse -File -Force -ErrorAction SilentlyContinue) {
+        if ((++$walked % 500) -eq 0 -and (Test-OverBudget '9. Data exfiltration and stolen keys')) { break aspwalk }
         if ($f.Extension -eq '.compiled' -or $f.Name -like 'App_Web_*.dll') { $cacheFiles++ }
         if ($f.Extension -notin '.dll', '.vb', '.cs', '.compiled' -or $f.LastWriteTime -lt $Since -or $f.Length -gt 5MB) { continue }
         if ($f.Name -like 'App_Web_*.dll' -and $appWeb.Count -lt 20000) { $appWeb.Add($f) }
@@ -2403,6 +2621,8 @@ Invoke-RequestCorrelation -Records $SuspiciousRequests -WindowMinutes $Correlati
 
 Add-Finding 'Keys/exfil note' 'Info' 'Code running inside w3wp.exe can read web.config and keys without starting a process, so no 9b hits does not prove keys are safe. On any server with a High finding: patch and restart first, then rotate all machine keys (explicit + AutoGenKeys), connection strings and service passwords, and invalidate sessions.'
 
+foreach ($x in Get-ExclusionReport) { Add-Finding 'Excluded rule' 'Info' "$($x.Text). Left out of this report with -ExcludeRule." -EvidenceType Context }
+
 # ================================================================= Telemetry coverage (section 12)
 Write-Section 'Telemetry coverage'
 # IIS W3C and HTTPERR come from the single log pass above; a source with 0 in-window events is not the same as one not read.
@@ -2443,6 +2663,8 @@ if ($OnlyIisLogs) {
     Set-Coverage 'IIS configuration' $(if ($cfg) { 'Successfully inspected' } elseif ($cfgError) { 'Read failed' } else { 'Not available' }) $(if ($cfgError) { "$ahc : $cfgError" } else { $ahc }) -Optional
     Set-Coverage 'Registry (patch state, keys)' $(if (Test-Path 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP') { 'Successfully inspected' } else { 'Not available' }) ''
 }
+if ($script:ExcludedRules.Count) { Set-Coverage 'Excluded rules' 'Not configured' "left out with -ExcludeRule: $(@($script:ExcludedRules.Keys | Sort-Object) -join ', ')" -Optional }
+foreach ($b in Get-BudgetCoverageRows $script:BudgetSteps @($script:Coverage.Keys)) { Set-Coverage $b.Source 'Read failed' $b.Detail }
 foreach ($k in $script:Coverage.Keys) {
     $c = $script:Coverage[$k]
     $col = if ($c.State -eq 'Successfully inspected') { 'Green' } elseif ($c.State -eq 'No relevant events') { 'Gray' } else { 'Yellow' }
@@ -2455,10 +2677,11 @@ foreach ($k in $script:Coverage.Keys) {
 Write-Section 'Summary'
 if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 $csv = Join-Path $OutDir ("Valystrum-NemesIIS-Hunt_{0}_{1}.csv" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd-HHmmss'))
-Get-ReportRows $Findings $true | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+$runInfo = New-RunInfo -Version $ScriptVersion -RunId ([guid]::NewGuid().ToString()) -Start $ScriptStart -End (Get-Date) -Since $Since -CatalogueAsOf $CatalogueAsOf
+Get-ReportRows $Findings $true $runInfo | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
 if ($Json) {
     $jsonPath = [IO.Path]::ChangeExtension($csv, '.json')
-    Get-ReportRows $Findings $false | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
+    Get-ReportRows $Findings $false $runInfo | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
     Write-Host "JSON report: $jsonPath" -ForegroundColor Cyan
 }
 $cnt = Get-FindingCounts $Findings
@@ -2467,8 +2690,12 @@ Write-Host ("Indicators - High: {0}   Medium: {1}   Exposure (patch/config): {2}
 # Gaps are derived from the coverage table above: a source that should have been readable and was not limits confidence.
 $gaps = @()
 if (-not $isAdmin) { $gaps += 'not elevated' }
+if ($script:Wow64Gap) { $gaps += '32-bit PowerShell (System32 and the registry are redirected)' }
 foreach ($c in $script:Coverage.Values) { if ($c.Gap) { $gaps += ("{0} ({1})" -f $c.Source, $c.State) } }
 if ($gaps) { Write-Host ('Coverage gaps: ' + ($gaps -join '; ') + '. Findings may be missing; an exit code of 3 reflects limited coverage, not a verdict.') -ForegroundColor Yellow }
+if ($script:BudgetSteps.Count) { Write-Host "PARTIAL RUN: the -MaxMinutes budget ran out. Skipped or stopped part-way: $($script:BudgetSteps -join '; ')." -ForegroundColor Yellow }
+$suppressedHigh = @(Get-ExclusionReport | Where-Object { $_.High })
+if ($suppressedHigh.Count) { Write-Host "-ExcludeRule suppressed High findings: $(($suppressedHigh | ForEach-Object Text) -join '; ')." -ForegroundColor Yellow }
 if ($high) {
     Write-Host @'
 HIGH findings need urgent investigation as a LIKELY compromise (a High finding is high-urgency, not proof):
@@ -2495,4 +2722,14 @@ EXPOSURE: this server is not fully patched, or a setting can disable the fix. Th
      patching does NOT invalidate stolen keys.
 '@ -ForegroundColor Yellow
 }
-if ($ExitCode) { exit (Get-HuntExitCode $cnt ([bool]$gaps)) }
+if ($versionCheck.State -eq 'UpdateAvailable') { Write-Host "A newer version of this script is available: $($versionCheck.Latest). $script:ReleasesUrl" -ForegroundColor Yellow }
+elseif ($catalogueStale) { Write-Host "The built-in indicator lists are $catalogueAge days old ($CatalogueAsOf): check for a newer version. $script:ReleasesUrl" -ForegroundColor Yellow }
+$summary = Get-RunSummary -Counts $cnt -Gaps $gaps -Partial ($script:BudgetSteps.Count -gt 0) -Excluded @($script:ExcludedRules.Keys | Sort-Object) -Run $runInfo -Report $csv -LatestVersion $versionCheck.Latest
+if ($JsonLines) {
+    $jsonlPath = [IO.Path]::ChangeExtension($csv, '.jsonl')
+    Write-JsonLinesReport -Path $jsonlPath -Rows (Get-ReportRows $Findings $false $runInfo) -Summary $summary -GapNames $gaps
+    Write-Host "JSON Lines report: $jsonlPath" -ForegroundColor Cyan
+}
+# Always the last line on standard output, so a tool or a script that reads the output can find it.
+Write-Output (ConvertTo-SummaryLine $summary)
+if ($ExitCode) { exit $summary.exitCode }
