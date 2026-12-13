@@ -2920,6 +2920,163 @@ Describe '2.6.0 Remediations exit code' {
     }
 }
 
+Describe '2.7.0 community detection packs' {
+    Context '#1 ysoserial.net gadget types in ASP.NET events (Salehswt)' {
+        It 'names the gadget in <Case>' -ForEach @(
+            @{ Case = 'a cast error after deserialization'; Want = 'TextFormattingRunProperties'
+               Msg = "Event code: 3005`r`nException type: InvalidCastException`r`nException message: Unable to cast object of type 'Microsoft.VisualStudio.Text.Formatting.TextFormattingRunProperties' to type 'System.Web.UI.Pair'." }
+            @{ Case = 'the surrogate selector'; Want = 'ActivitySurrogateSelector'
+               Msg = 'Exception message: Type System.Workflow.ComponentModel.Serialization.ActivitySurrogateSelector+ObjectSurrogate+ObjectSerializedRef is not marked as serializable.' }
+            @{ Case = 'ObjectDataProvider next to LosFormatter'; Want = 'ObjectDataProvider'
+               Msg = 'at System.Web.UI.LosFormatter.Deserialize(String input) ... System.Windows.Data.ObjectDataProvider' }
+        ) {
+            Get-GadgetName $Msg | Should -Be $Want
+        }
+        It 'leaves <Case> alone' -ForEach @(
+            @{ Case = 'ObjectDataProvider without ViewState'; Msg = 'System.Windows.Data.ObjectDataProvider failed to bind' }
+            @{ Case = 'an ordinary ViewState failure'; Msg = 'Event code: 4009 Viewstate verification failed. Reason: The viewstate supplied failed integrity check.' }
+            @{ Case = 'an ordinary application error'; Msg = 'Exception type: NullReferenceException at Shop.Default.Page_Load' }
+        ) {
+            Get-GadgetName $Msg | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '#2 Defender detections in the web server, and the Defender event log (ubais7)' {
+        It 'rates an unnamed detection High in <Case>' -ForEach @(
+            @{ Case = 'a web root'; Proc = ''; Res = @('file:_C:\inetpub\wwwroot\shop\upload.aspx') }
+            @{ Case = 'the compile cache'; Proc = 'Unknown'; Res = @('file:_C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\1a\2b\App_Web_x.dll') }
+            @{ Case = 'the worker process'; Proc = 'C:\Windows\System32\inetsrv\w3wp.exe'; Res = @('file:_C:\Windows\Temp\x.exe') }
+        ) {
+            $r = Get-DefenderRating 'Trojan:Win32/Wacatac.B!ml' $Proc $Res
+            $r.Sev | Should -Be 'High'
+            $r.Label | Should -Match 'web server'
+        }
+        It 'keeps a detection Medium without a label when <Case>' -ForEach @(
+            @{ Case = 'the file is elsewhere'; Proc = ''; Res = @('file:_C:\Users\Public\Downloads\tool.exe') }
+            @{ Case = 'only a command line names a web folder or w3wp.exe'; Proc = 'C:\Program Files\Git\bin\bash.exe'
+               Res = @('CmdLine:_C:\Program Files\Git\bin\bash.exe -c grep -r w3wp.exe C:\inetpub\wwwroot\ ; dir file:_C:\inetpub\x') }
+        ) {
+            $r = Get-DefenderRating 'Trojan:Win32/Wacatac.B!ml' $Proc $Res
+            $r.Sev | Should -Be 'Medium'
+            $r.Label | Should -BeNullOrEmpty
+        }
+        It 'keeps the rating of a name Microsoft gave: <Name>' -ForEach @(
+            @{ Name = 'Exploit:Win32/IISMemLeak.BT'; Sev = 'Medium' }
+            @{ Name = 'Exploit:Script/IISNemes.A!gen'; Sev = 'High' }
+        ) {
+            (Get-DefenderRating $Name 'C:\Windows\System32\inetsrv\w3wp.exe' @()).Sev | Should -Be $Sev
+        }
+        It 'turns Defender events 1116 and 1117 into one row per detection' {
+            $ev = @(
+                [pscustomobject]@{ Id = 1116; Time = [datetime]'2026-12-10T08:00:00'; Data = @{ 'Detection ID' = '{A}'; 'Threat Name' = 'Exploit:Script/IISNemes.A!gen'; 'Path' = 'file:_C:\inetpub\wwwroot\x.aspx'; 'Process Name' = 'C:\Windows\System32\inetsrv\w3wp.exe' } }
+                [pscustomobject]@{ Id = 1117; Time = [datetime]'2026-12-10T08:00:02'; Data = @{ 'Detection ID' = '{A}'; 'Threat Name' = 'Exploit:Script/IISNemes.A!gen'; 'Action Name' = 'Quarantine' } }
+                [pscustomobject]@{ Id = 1116; Time = [datetime]'2026-12-10T09:00:00'; Data = @{ 'Detection ID' = '{B}'; 'Threat Name' = 'Trojan:Win32/Wacatac.B!ml'; 'Path' = 'file:_C:\Users\Public\a.exe'; 'Process Name' = 'Unknown' } }
+            )
+            $r = @(ConvertFrom-DefenderEvents $ev)
+            $r.Count | Should -Be 2
+            $r[0].Name | Should -Be 'Exploit:Script/IISNemes.A!gen'
+            $r[0].Acted | Should -BeTrue
+            $r[0].Process | Should -Match 'w3wp'
+            $r[1].Acted | Should -BeFalse
+            $r[1].Resources | Should -Be 'file:_C:\Users\Public\a.exe'
+            $r[1].Process | Should -BeNullOrEmpty
+        }
+        It 'splits the Path of a Defender event into its resources' {
+            $ev = [pscustomobject]@{ Id = 1116; Time = [datetime]'2026-12-10T08:00:00'; Data = @{ 'Detection ID' = '{C}'; 'Threat Name' = 'X'; 'Path' = 'file:_C:\inetpub\wwwroot\a.aspx; process:_pid:4321,ProcessStart:1' } }
+            @((ConvertFrom-DefenderEvents @($ev))[0].Resources) | Should -Be @('file:_C:\inetpub\wwwroot\a.aspx', 'process:_pid:4321,ProcessStart:1')
+        }
+    }
+
+    Context '#3 app pools that run as LocalSystem (ubais7)' {
+        It 'lists the pools that run as LocalSystem: <Case>' -ForEach @(
+            @{ Case = 'own identity'; Def = 'ApplicationPoolIdentity'; Want = @('Legacy') }
+            @{ Case = 'inherited from applicationPoolDefaults'; Def = 'LocalSystem'; Want = @('Legacy', 'Shop') }
+        ) {
+            $x = [xml]@"
+<configuration><system.applicationHost><applicationPools>
+  <add name="Legacy"><processModel identityType="LocalSystem" /></add>
+  <add name="Shop" />
+  <add name="Api"><processModel identityType="ApplicationPoolIdentity" /></add>
+  <add name="Svc"><processModel identityType="SpecificUser" userName="svc_web" /></add>
+  <applicationPoolDefaults><processModel identityType="$Def" /></applicationPoolDefaults>
+</applicationPools></system.applicationHost></configuration>
+"@
+            @(Get-LocalSystemPools $x) | Should -Be $Want
+        }
+        It 'lists nothing when no pool runs as LocalSystem' {
+            @(Get-LocalSystemPools ([xml]'<configuration><applicationPools><add name="Shop" /></applicationPools></configuration>')).Count | Should -Be 0
+        }
+    }
+
+    Context '#4 PoC markers from the community packs (Medium)' {
+        It 'finds <Marker> in a compiled file (<Enc>)' -ForEach @(
+            @{ Marker = '@NEM@'; Enc = 'ASCII' }
+            @{ Marker = '__nem_'; Enc = 'Unicode' }
+            @{ Marker = 'NEMESISEND'; Enc = 'UTF8' }
+        ) {
+            Test-CommunityMarkerBytes ([Text.Encoding]::$Enc.GetBytes("x = `"$($Marker)9F3A`"")) | Should -Be $Marker
+        }
+        It 'leaves ordinary compiled code alone' {
+            Test-CommunityMarkerBytes ([Text.Encoding]::Unicode.GetBytes('Public Class Default_aspx : Inherits Page')) | Should -BeNullOrEmpty
+        }
+        It 'reports a marker in a logged request as Medium: <Hit> for <Line>' -ForEach @(
+            @{ Line = '2026-12-11 10:00:00 10.0.0.5 GET /default.aspx q=%40NEM%40 443 - 1.2.3.4 - 500'; Hit = $true }
+            @{ Line = '2026-12-11 10:00:00 10.0.0.5 GET /a.aspx c=echo+NEMESISEND9F3A 443 - 1.2.3.4 - 500'; Hit = $true }
+            @{ Line = '2026-12-11 10:00:00 10.0.0.5 GET /mail/compose.aspx to=anne@nemo.example 443 - 1.2.3.4 - 200'; Hit = $false }
+        ) {
+            $p = $LogPatterns['PoC marker from a community pack']
+            $p.Sev | Should -Be 'Medium'
+            $Line -match $p.Rx | Should -Be $Hit
+        }
+    }
+
+    Context '#5 X-Forwarded-For behind a load balancer (merabytes, ubais7)' {
+        It 'takes the client <Want> from <Xff> when c-ip is <Cip>' -ForEach @(
+            @{ Cip = '10.0.0.4'; Xff = '203.0.113.5'; Want = '203.0.113.5' }
+            @{ Cip = '10.0.0.4'; Xff = '198.51.100.9,+203.0.113.5'; Want = '203.0.113.5' }
+            @{ Cip = '172.16.0.9'; Xff = '203.0.113.5,+10.1.1.1'; Want = '203.0.113.5' }
+            @{ Cip = '10.0.0.4'; Xff = '203.0.113.5:51234'; Want = '203.0.113.5' }
+            @{ Cip = '192.168.1.2'; Xff = '[2001:db8::5]:443'; Want = '2001:db8::5' }
+            @{ Cip = '10.0.0.4'; Xff = '10.1.1.5'; Want = '10.1.1.5' }
+        ) {
+            Get-ForwardedClient $Cip $Xff | Should -Be $Want
+        }
+        It 'keeps c-ip when <Case>' -ForEach @(
+            @{ Case = 'c-ip is public (anyone can send the header)'; Cip = '198.51.100.7'; Xff = '203.0.113.5' }
+            @{ Case = 'the header holds no address'; Cip = '10.0.0.4'; Xff = 'unknown' }
+            @{ Case = 'the header is empty'; Cip = '10.0.0.4'; Xff = '' }
+        ) {
+            Get-ForwardedClient $Cip $Xff | Should -BeNullOrEmpty
+        }
+        It 'reads the client from a logged X-Forwarded-For field and keeps the proxy' {
+            $p = Join-Path $TestDrive 'u_ex261210.log'
+            @(
+                '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip sc-status X-Forwarded-For'
+                '2026-12-10 10:00:01 10.0.0.5 GET /default.aspx - 443 10.0.0.4 200 38.107.226.234'
+                '2026-12-10 10:00:02 10.0.0.5 GET /index.html - 443 10.0.0.4 200 -'
+            ) | Set-Content -LiteralPath $p
+            $r = @(ConvertFrom-W3CLogFile $p)
+            $r[0].ClientIp | Should -Be '38.107.226.234'
+            $r[0].ProxyIp | Should -Be '10.0.0.4'
+            $r[1].ClientIp | Should -Be '10.0.0.4'
+            $r[1].ProxyIp | Should -BeNullOrEmpty
+        }
+        It 'names the client and the proxy in the attacker-IP summary' {
+            $d = Join-Path $TestDrive 'xff'; New-Item -ItemType Directory $d | Out-Null
+            @(
+                '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip sc-status sc-bytes cs(X-Forwarded-For)'
+                '2026-12-10 10:00:01 10.0.0.5 GET /default.aspx - 443 10.0.0.4 200 100 38.107.226.234'
+            ) | Set-Content -LiteralPath (Join-Path $d 'u_ex261210.log')
+            $Captured.Clear()
+            Invoke-IisLogScan -Files @(Get-ChildItem -LiteralPath $d -File) -Since ([datetime]'2026-01-01') -Staged @() | Out-Null
+            $s = @($Captured | Where-Object Check -eq 'Attacker-IP / exploit requests in IIS logs')
+            $s.Count | Should -Be 1
+            $s[0].Extra.SourceIP | Should -Be '38.107.226.234'
+            $s[0].Detail | Should -Match 'proxy 10\.0\.0\.4'
+        }
+    }
+}
+
 Describe 'End to end: offline IIS log run' -Skip:($env:OS -ne 'Windows_NT') {
     BeforeAll {
         $script:E2E = Join-Path ([IO.Path]::GetTempPath()) ('vnh-e2e-' + [guid]::NewGuid().ToString('N'))

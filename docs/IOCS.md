@@ -7,7 +7,7 @@ Sources (links and how each was checked: [SOURCES.md](SOURCES.md)): **MS** = Mic
 **FE** = Field Effect (updated 2026-12-11), **R7** = Rapid7 (2026-12-09, updated 2026-12-11), **H** = Huntress blog and
 IOC CSV (2026-12-10), **A** = Acronis TRU (advisory and the "48 hours in" post, 2026-12-10), **K** = Kaseya (updated 2026-12-11), **AW** = Arctic Wolf (own telemetry and malware analysis, 2026-12-09, updated 2026-12-11),
 **TS** = TrustedSec, **SO** = Sophos X-Ops IoC CSV (2026-12-10), **BD** = Bitdefender IoC CSV (2026-12-10), **SR** = SOCRadar (staging-server write-up),
-**NA** = N-able MDR (first-hand, 2026-12-09, updated 2026-12-11), **MSB** = Microsoft Security blog on ARTEX and the interim workaround (2026-12-11), **360** = Qihoo 360 antivirus team (WeChat, about 2026-12-11/12; third-party, not independently verified), **HL** = HoneyLabs honeypot report (first-hand; live timeline, last entry 2026-12-12 12:15 UTC), **HR** = Hudson Rock (an exposed operator workspace, 2026-12-12), **EL** = Elastic Security Labs (own telemetry, 2026-12-10) and Elastic's detection rules, **LV** = Lupovis (an operator's exposed server and its sensors, 2026-12-11), **CY** = Cynet (telemetry and investigations, 2026-12-10, updated 2026-12-11), **SG** = SigmaHQ rules, **SP** = Splunk Security Content, **MS22** = Microsoft Security blog posts on IIS modules (2022-07-26, 2022-12-12). FE also cites Sophos, Blackpoint Cyber and other researchers.
+**NA** = N-able MDR (first-hand, 2026-12-09, updated 2026-12-11), **MSB** = Microsoft Security blog on ARTEX and the interim workaround (2026-12-11), **360** = Qihoo 360 antivirus team (WeChat, about 2026-12-11/12; third-party, not independently verified), **HL** = HoneyLabs honeypot report (first-hand; live timeline, last entry 2026-12-12 12:15 UTC), **HR** = Hudson Rock (an exposed operator workspace, 2026-12-12), **EL** = Elastic Security Labs (own telemetry, 2026-12-10) and Elastic's detection rules, **LV** = Lupovis (an operator's exposed server and its sensors, 2026-12-11), **CY** = Cynet (telemetry and investigations, 2026-12-10, updated 2026-12-11), **SG** = SigmaHQ rules, **SP** = Splunk Security Content, **MS22** = Microsoft Security blog posts on IIS modules (2022-07-26, 2022-12-12). Community detection packs on GitHub (read 2026-12-13; not vendor sources, see [SOURCES.md](SOURCES.md#community-detection-packs)): **UB** = ubais7, **SA** = Salehswt, **TN** = Tenrion618, **MB** = merabytes. FE also cites Sophos, Blackpoint Cyber and other researchers.
 
 ## How indicators are classified
 
@@ -15,7 +15,7 @@ IOC CSV (2026-12-10), **A** = Acronis TRU (advisory and the "48 hours in" post, 
    patterns from a first-hand vendor that observed or reproduced the activity. These fill the
    tables below; every row names its source.
 2. **Community-observed** - behaviour widely reported but not independently validated, used only as
-   low-confidence context. The scanner User-Agents in NEM-HTTP-007 are the clearest example.
+   low-confidence context. The scanner User-Agents in NEM-HTTP-007 are the clearest example; the PoC markers from community detection packs (UB, TN) are another.
 3. **Engineering heuristics** - the behavioural rules (`NEM-HTTP-*`, `NEM-CORR-*`), built from the
    structure of the observed exploitation rather than from a vendor signature. They look for
    combinations of request features and never assert successful execution. See
@@ -244,6 +244,7 @@ and not matched. The same goes for the MD5 and imphash Arctic Wolf gives for `nw
 | Local administrator named `svc_iis*` (hidden), created through GodPotato | Backdoor account | A |
 | Microsoft Defender exclusions you did not add (`Get-MpPreference`) | Attacker folder excluded before download | A |
 | `NEMESIIS-RCE:` / `X-NemesIIS` inside generated `.vb` source or `App_Web_*.dll` in `Temporary ASP.NET Files`; also the split marker `NEMESIIS-R` + `CE:`, `SPLOITUS-RCE:` and `_useLegacyPathHandling` (HL) | Public marker PoC compiled by the server | H, HL |
+| `@NEM@`, `__nem_` (UB) or `NEMESISEND` (TN, which attributes it to Sophos X-Ops) inside a compiled file in `Temporary ASP.NET Files` | PoC markers that only community detection packs report. Medium / Low: not checked against the exploit code | UB, TN |
 | `DoNotSanitizeCodeDomPragmaFileName`, `UseLegacySuspiciousPhysicalPathCheck` compatibility overrides | Can disable the fix's protections | TS |
 | Run-key value `WinHealthMonitor` (user Run key; N-able gives no data) | RAT persistence (High by name, Moderate confidence) | NA |
 | Files `o` and `e` in `%TEMP%` holding the labels `~~D~~` ... `~~END~~` | Output of the AD discovery command (only the labels are reported, never the content) | FE |
@@ -334,6 +335,7 @@ Running `whoami` or `net user` is never on its own a sign of compromise.
 | `...` (three or more dots) path segments, followed by `/` or `\`; stems of 250+ characters; very long runs of one character | Exploit requests | FE, H, AW |
 | `Shared Sub New`, `HttpContext.Current`, `__ctrl` in the URL (spaces may appear as `+`) | VB source smuggled in the path | H, AW |
 | VB directives in the URL: `#If`, `#Const`, `#End If`, `#ExternalSource`, also as `%23` (Medium) | Both December 9 exploit sources Field Effect compared sent `#If+P=0` and `#Const+P=1` with `Shared+Sub+New` and `Sub+R(__ctrl)`; Arctic Wolf shows the same frame ending in `#EndIf` | FE (update 8), AW |
+| `@NEM@` or `%40NEM%40`, `__nem_` (UB), `NEMESISEND` (TN) in a logged request (Medium) | PoC markers that only community detection packs report; not checked against the exploit code | UB, TN |
 | `X-VulTriggered` or `hackedhacked` in the URL (High) | Marker of the public PoC: the injected code sets `X-VulTriggered: True` or `X-Marker: hackedhacked` on the reply | AW |
 | Probe paths `nemesiis-probe.aspx`, `NonexistantProbe.aspx.js`, `Probe.ashx`, `iisstart.htm.js` (Medium) | Targets of exploit probes; not necessarily files | AW |
 | Reply header `X-VulTriggered`; headers `X-Proof`, `X-Whoami`, `X-Out` | Only visible as custom log fields (`NEM-HTTP-008`). `X-Rid` is not matched: applications use that name for request ids | AW |
@@ -349,6 +351,10 @@ attack worked.
 OffSeq found 12 of 19 exploit attempts only in HTTPERR. The script reads HTTPERR from the folder
 `ErrorLoggingDir` names (Microsoft Learn) and reports HTTPERR logging that is switched off. `.gz`
 logs and the `.log` files inside a `.zip` are read in memory; `.bz2` is not.
+
+Behind a load balancer `c-ip` is the balancer. Where a site logs `X-Forwarded-For` as a custom field (UB, MB), the
+script takes the client from it when `c-ip` is a private address: the right-most public entry, because the entries to
+its left can be forged.
 
 ## Behavioural detection rules (engineering heuristics)
 
@@ -384,7 +390,7 @@ report column.
 | NEM-AUDIT-001 | Carrier read, then compile (H) | Event 4663: `w3wp.exe` reads WinSxS `default.aspx`, then within 10 s in the same logon session `w3wp.exe` or `vbc.exe` writes `App_Web_*.dll`, `.vb`, `.cmdline` or `.rsp` under `Temporary ASP.NET Files` | High / High, `ExploitationAttempt` | Needs file auditing (SACLs) on both paths; most servers have none. The read alone stays a High finding as in 2.x; Huntress rates it Medium |
 | NEM-AUDIT-002 | ASP.NET compiler writes (H) | Event 4663: `w3wp.exe` or `vbc.exe` writes (`%%4417`, `%%4418`) generated code under `Temporary ASP.NET Files`; one summary with the count and the time range | Medium / Low | A normal first compile after a deploy or recycle writes the same files: compare the times with the requests in the IIS log |
 | NEM-AUDIT-003 | ASP.NET key registry read (H) | Event 4663 on a key under `\Microsoft\ASP.NET\` read by `reg.exe`, `powershell.exe` or `pwsh.exe` (query a value `%%4416`, enumerate subkeys `%%4419`) | Medium / Moderate; at most 50 rows | Needs registry auditing on the key. `w3wp.exe` reading its own keys is normal and not matched; other tools are not matched |
-| NEM-AV-001 | Microsoft Defender names (MSB; Microsoft 2022) | A Defender detection in the window whose name Microsoft gave this campaign (`Exploit:Script/IISNemes.*`, `Behavior:Win32/SuspSharePointInstance.G`, `SharePointLoadShell.G`), CVE-2026-105519 (`Exploit:Win32/IISMemLeak.*`, `Exploit:Script/IISLeak.*`) or IIS module backdoors and web shells (`Backdoor:MSIL/SuspIISModule.*`, `OWAStealer.*`, `GodZillaMod.*`, `Godzela`, `Behavior:Win32/SuspGacInstall.*`, `Trojan:Win32/WebShellTerminal`) | NemesIIS and backdoor names: High / Moderate; CVE-2026-105519: Medium / Moderate. Other detections stay Medium without a rule ID | The backdoor and web-shell names are classes, not NemesIIS attribution |
+| NEM-AV-001 | Microsoft Defender names (MSB; Microsoft 2022) | A Defender detection in the window whose name Microsoft gave this campaign (`Exploit:Script/IISNemes.*`, `Behavior:Win32/SuspSharePointInstance.G`, `SharePointLoadShell.G`), CVE-2026-105519 (`Exploit:Win32/IISMemLeak.*`, `Exploit:Script/IISLeak.*`) or IIS module backdoors and web shells (`Backdoor:MSIL/SuspIISModule.*`, `OWAStealer.*`, `GodZillaMod.*`, `Godzela`, `Behavior:Win32/SuspGacInstall.*`, `Trojan:Win32/WebShellTerminal`); or any other detection whose file is under `inetpub`, `wwwroot` or `Temporary ASP.NET Files`, or that Defender saw in `w3wp.exe` (UB). Read from the Defender cmdlets, or from Defender's event log (1116, 1117) when they cannot be used | NemesIIS and backdoor names, and detections in the web server: High / Moderate; CVE-2026-105519: Medium / Moderate. Other detections stay Medium without a rule ID | The backdoor and web-shell names are classes, not NemesIIS attribution. A web root in another folder is not recognised |
 | NEM-CACHE-001 | Exploit breakout in the compile cache (H, EL) | In `Temporary ASP.NET Files` or a site's `<compilation tempDirectory>`, written in the window: a `.vb` file with the carrier path, `Shared Sub New` writing the response, a U+2028 line break, a curly quote and two of `#If P=0`, `Sub R(__ctrl)`, `#Const P=1`, `#EndIf` (UTF-8 or UTF-16); or a `.compiled` record whose `virtualPath` closes the VB directive (`",1)` or `&quot;,1)`, a type suffix allowed) and then breaks the line (U+2028, U+2029, U+0085 or an escaped line feed) | High / High, `PotentialExecutionArtifact` | Only finds files that still exist: the cache can be cleared, so an empty cache proves nothing. Generated DLL hashes are not stable and are not used |
 | NEM-RAT-001 | RAT command and control (NA) | The owner GUID (High confidence) or `X-Bot-Secret` (Moderate) in a command line or script block; also flags a service, task, Run value or running process that carries them | High | `bots/register` alone is not matched (common path) |
 | NEM-HASH-001 | Known malicious file | SHA-256 matches a listed hash | High / High, `ConfirmedArtifact` | Confirms the file, not the vulnerability used |
@@ -398,6 +404,7 @@ report column.
 | NEM-RANSOM-003 | Logs cleared, protection off (360) | System 104 / Security 1102 (a log was cleared), Defender 5001 / 5010 / 5012 (protection switched off) | Medium; High when two or more different logs are cleared within 10 minutes | Admins clear a log now and then |
 | NEM-SHELL-001 | Web shell reply fields (HR) | A web file new or changed in the window, or a compiled file in `Temporary ASP.NET Files` written in the window, contains both `x64proc=` and `x64os=` (ASCII or UTF-16) | High / Moderate | Older web files are not read, so a shell placed before the window is missed. A diagnostics page that prints these two names would fire |
 | NEM-SQL-001 | SQL Server command execution (360) | `sqlservr.exe` starts a shell or script host; Application 15457 switches `xp_cmdshell`, `Ole Automation Procedures`, `clr enabled` or `external scripts enabled` from 0 to 1 | Shell: High / Moderate; option: Medium / Moderate | Some admin tools use `xp_cmdshell` |
+| NEM-VS-001 | ViewState deserialized with the server's key (SA) | Application 1316 or 1309 names a ysoserial.net gadget type: `TextFormattingRunProperties`, `ActivitySurrogateSelector`, or `ObjectDataProvider` with `ViewState`, `LosFormatter` or `ObjectStateFormatter` in the same message. At most 20 events are listed | High / Moderate, `PotentialExecutionArtifact` | Applications do not name these types. The project's own heuristic, from SA's pack, not a vendor signature. Rotate the machine keys |
 
 The behavioural rules are derived from publicly reported NemesIIS behaviour (Field Effect, Huntress,
 Rapid7, TrustedSec and others in [SOURCES.md](SOURCES.md)) but are the project's own detection
@@ -414,11 +421,12 @@ disable an individual rule if a specific application trips it.
 | System 7045 / Security 4697 | Service installed |
 | Security 4698 / TaskScheduler 106 | Scheduled task created |
 | PowerShell 4104 | Script block (download cradles, harvesting) |
-| Application 1316 | ViewState verification failed (forged ViewState with stolen/old key). One row per source address; Info when all its failures fall within 24 hours after the machine key last changed (EL) |
+| Application 1316 | ViewState verification failed (forged ViewState with stolen/old key). One row per source address; Info when all its failures fall within 24 hours after the machine key last changed (EL). A ysoserial.net gadget type in the text is `NEM-VS-001` (SA) |
 | System 104 / Security 1102 | An event log was cleared (`NEM-RANSOM-003`) |
 | Defender 5001 / 5010 / 5012 | Real-time protection or scanning switched off (`NEM-RANSOM-003`) |
+| Defender 1116 / 1117 | Malware detected / action taken: the detection history for `NEM-AV-001` when the Defender cmdlets cannot be used (UB) |
 | Application 15457 | SQL Server option changed: `xp_cmdshell` and similar switched on (`NEM-SQL-001`) |
-| Application 1309 | ASP.NET error "Cannot use a leading .. to exit above the top directory": the exploit's traversal reached ASP.NET (HL, citing a public IOC set). One summary, Medium / Low; High when a listed IP sent it. English message text only |
+| Application 1309 | ASP.NET error "Cannot use a leading .. to exit above the top directory": the exploit's traversal reached ASP.NET (HL, citing a public IOC set). One summary, Medium / Low; High when a listed IP sent it. English message text only. A ysoserial.net gadget type in any 1309 is `NEM-VS-001` (SA) |
 | IIS-Configuration/Operational 29 / 50 | IIS configuration changed: 29 names the setting and its new value (logging off, module added or removed), 50 only says a change was committed (`NEM-IIS-002`; SG, MS22). Off by default |
 | Application 2282 | An IIS module DLL failed to load (`NEM-IIS-002`, SP) |
 
