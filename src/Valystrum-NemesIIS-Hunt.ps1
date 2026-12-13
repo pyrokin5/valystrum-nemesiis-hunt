@@ -66,7 +66,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.8.0
+    Version:   2.9.0
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -99,7 +99,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.8.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.9.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -227,7 +227,20 @@ $IocIPs = @(
     '134.122.137.20','137.220.133.186','95.135.181.100','165.154.207.121','172.245.30.53','146.70.117.56',
     '135.148.169.50','150.241.246.7','178.128.255.38','137.220.129.21','137.220.137.164',
     '178.128.254.135','188.166.115.134','178.62.241.102','188.166.49.40','68.183.1.199','142.93.137.231',
-    '167.99.218.171','159.223.237.211','146.19.49.222'
+    '167.99.218.171','159.223.237.211','146.19.49.222',
+    # HoneyLabs (honeypots, 2026-12-12/13): a PowerShell download, an in-memory loader and its stager host, a sender that
+    # ran commands; three check-only senders, Low confidence with an expiry date in the catalogue
+    '179.236.99.85','143.244.55.162','206.119.184.30','208.87.206.121','58.151.88.135','104.248.205.91','206.189.14.15',
+    # Lupovis (sensors, 2026-12-10/13): Sorry loader senders and payload host, credential-stealer runs, the Nxploited
+    # operator, a machine-key stealer, a command run, and the pentest crew's exfiltration server and a second crew's upload host
+    '143.198.171.155','64.225.113.131','176.65.149.159','176.65.148.91','45.138.12.45','198.13.159.41','20.127.97.15',
+    '51.79.162.49','167.104.103.8',
+    # Datadog (first-hand, 2026-12-11): Go implant C2, MinerMonitor C2, Meterpreter and XMRig host
+    '107.149.188.45','113.20.3.196','196.251.102.210',
+    # Darktrace (2026-12-11, role not stated) and Blumira (2026-12-10: PowerShell payload host on port 8181)
+    '48.102.239.2','92.51.2.85',
+    # HarfangLab (first-hand, 2026-12-11): host of vmware.exe, the hcons-agent launcher
+    '51.146.240.30'
 )
 # END GENERATED IOC IPs
 # BEGIN GENERATED IOC Domains (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
@@ -249,7 +262,12 @@ $IocDomains = @(
     # nms / nc.ps1 cloud-credential stealer relays (Acronis TRU, Kaseya, Sophos)
     'relay.coral-86.eu.org','nemesis-relay.coral-86-2.workers.dev','nemesis-relay.infraestrutura-dab.workers.dev',
     # HoneyLabs (2026-12-12): the attacker's S3 bucket, listed by its exact name
-    'alphaprod.s3.amazonaws.com'
+    'alphaprod.s3.amazonaws.com',
+    # HoneyLabs (2026-12-13): host of ins.txt, run as %TEMP%\int.ps1. Datadog (2026-12-11): EtherHiding implant C2, miner lookup
+    '28ky.co','recorde.nameresolve.online','ssl.aaaaaaaa.cyou',
+    # HarfangLab (first-hand, 2026-12-11): the cve.exe implant's C2 and a mining pool on sslip.io (exact name). Divert
+    # (2026-12-11): the Notepad++ plugin agent's service
+    'www.ll0c.top','c05.143-246-58-21.sslip.io','authshieldmax.com'
 )
 # END GENERATED IOC Domains
 # BEGIN GENERATED IOC Hashes (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
@@ -365,6 +383,52 @@ $IocHashes = @{
     'dffb8d9dabf39a4c7acde03b7874cd697293aaa0526be7363fe3c68e1e72b764' = 'file Symantec lists as suspicious, role not given (Symantec)'
     'e899643cefefa49c8f330231789a5372e4a0df767f4d080d00b6fdbe2df5a85f' = 'PrintSpoofer build of the Russian-speaking operator (SOCRadar)'
     '00f186ee65275a66cd079f4e887f557bedee2898cc7efc5840c62f7bd077557c' = 'CoercedPotato build of the Russian-speaking operator (SOCRadar)'
+    # Lupovis (2026-12-10/11): the nc.ps1 credential stealer and the pentest crew's own builds (public tools left out)
+    '473d5386e2b6e22a2d718460dbcb33ae2b58e59864a7d2bec672be3d1f2fd2cf' = 'nc.ps1 cloud-credential stealer served by the relay (Lupovis)'
+    '7c62121218dd9b40e1ff00c91ec606d04d2ac5a0e54d8b8d2480afd7027fc1a7' = 'gp2.exe potato build of the pentest crew (Lupovis)'
+    '8048bfb0dfc79292a5c5ab2176e1058de4edc64c8f1950611e3b03c008a0b405' = 'ps2.exe potato build of the pentest crew (Lupovis)'
+    '6834da55663dc125add9749f8e25320dd639b4e4d4a21d92b5e0b7bf641036d3' = 'ps3.exe potato build of the pentest crew (Lupovis)'
+    'c84734bffd52a216f5f057b8d860f215d834e2bedd57385e127f30015cf0e1f2' = 'ps_small.exe potato build of the pentest crew (Lupovis)'
+    '32ccaf612205bcedef83c7c8ebe42d81a8b0bac1575cc7e415ee3fad2871eafe' = 'psc64.exe potato build of the pentest crew (Lupovis)'
+    '439fe9fdd4348a0ad70a3c796e4628d64650cac33abe83395d28f1dd7b230113' = 'psx.exe potato build of the pentest crew (Lupovis)'
+    'f95c4e3b5ad0582200e50de8e26dff96b73ee7cd05f81a3c356a8c98e850b6c6' = 'psx.exe potato build of the pentest crew, second version (Lupovis)'
+    '1c79f157538f790db2de6b58aa8dbc0152320bcb344a510bf94b8b2cb80f6f69' = 'psx2.exe potato build of the pentest crew (Lupovis)'
+    'fd3e82c1f636ce852fef21534957cb618dc28184383268cc8e233639e1b42263' = 'sp64.exe potato build of the pentest crew (Lupovis)'
+    'aec01f4ca72e85a9d78c2e0ad5ef37f0a6f201d9c9dcef265971a890cd41653b' = 'spx.exe potato build of the pentest crew (Lupovis)'
+    'ddb79c165a61345d31f83f60bbd0cc427fc07fdd3f97c1f8276aeb8cacec154c' = 'spx2.exe potato build of the pentest crew (Lupovis)'
+    'c48cf8d63448ec331dcc896fcb20279cc726eb953e2b3bc5b7e4d22f49202793' = 'a2.exe build of the pentest crew (Lupovis)'
+    '8217f4ada53b10e34de0562bdff2f83c3828c93f877700ed98e941a44214f611' = 'hello.exe build of the pentest crew (Lupovis)'
+    'ddc99bfaa1b4ab211a6994ed342cd71104caa21a263d1dd2d73fb5f90387e812' = 'hi.exe build of the pentest crew (Lupovis)'
+    '5866f75eeba6aece778c04d0517264515d7cdb9c1add0dc5bfd27db1eb1aba06' = 'hx.exe build of the pentest crew (Lupovis)'
+    # Datadog (first-hand, 2026-12-11; c41c842d and b67e9477 also Darktrace). Linux files and SweetPotato left out.
+    'c41c842d9797efa7f26197b5c878f4eaad740f32ec482c0822578a3b8f36c112' = 'msedge.exe / svchost.exe / iis2shell.exe - Polygon EtherHiding C2 implant (Datadog)'
+    'ba135902eab767b17147f7b6352febb81ea40b624b1e7d89d82a86cb29a89f25' = 'msedge.exe / fontdrvhost.exe - Polygon EtherHiding C2 implant (Datadog)'
+    '3942c2478e7505d4bf14cbd6d7950ae80eca21d4e074137fa564f769993391ec' = 'msedge.exe / fontdrvhost.exe - Polygon EtherHiding C2 implant, another build (Datadog)'
+    '304c528554cbe9dc262dd40cd8d1c8aeaa7fcfc748f456ea5dd86f13e7c91dd1' = '1.exe / windows-check-tools.exe - custom Go C2 implant (Datadog)'
+    'b67e9477a0abebe0d9eafdb295c6f085dd8f003f368c138e5529f9e3e728ec6a' = 'install-1.bat - MinerMonitor Node.js agent and XMRig installer (Datadog)'
+    '1f9c4147e4f47efd381759bed6b84b9d058936a0e2d07846f3264837cc1d5b0f' = 'jer1.exe - WinRAR SFX and NSSM coin-miner installer (Datadog)'
+    '66b1bb67e80b9db55f091d56f42c6e4b3c6886e928cb12a9e1f98730756c1c3a' = 'webshell.asp - public ASP command web shell (Datadog)'
+    '1f017b6c26ffc10fc4dba80fd1156573d280c58bcb1f618a47a5f5c4b6eee6e2' = 'Meterpreter DLL talking to 196.251.102.210 (Datadog)'
+    # SOCRadar (2026-12-12): the global campaign's loaders and payloads
+    'f55da5a1644f748d0fe6b7ee101a81df3f6c061a6e45d887a31f0a33b3b2cb79' = 'sync_status.exe - in-memory route loader (SOCRadar)'
+    '0b197845e99680fea65f703410a63b44dfee66341ca3ee240127f6d6ce27c2dc' = 's5b.dll / nso_s5b.dll - loader with TCP relay (SOCRadar)'
+    '768c0cdbdeb30c0a261eabee8286fc673a6852d18ac920bc77b0eba2c54e5075' = 's.dll - loader variant (SOCRadar)'
+    '9bbe13477917de0d3dcc1df205f8b0e02dc718c352535782ab0eff4e4cad5364' = 'nso_s2.dll - loader variant (SOCRadar)'
+    '9448ecdf33ee8eec45a7f9b77419d33fc26bede73a0e91202767f4968584e6dd' = 'nso_s4.dll - data-export loader variant (SOCRadar)'
+    '8f5017d7ef7275b104eb17feb92a83b93ca3fb2288541e4489fa8e03211c12e7' = 'nso_s5.dll - data-export loader variant (SOCRadar)'
+    'bc732ce1f66a627dc1f8c65e31e5bb032986694938a312171de3a1594af3246c' = 'cs26.exe - .NET staging binary (SOCRadar)'
+    'e6c868b117119c29beb7d369093f8ee9690efacba12a8f666cdc139ca757ef9c' = 'gh/x.bin - .NET payload (SOCRadar)'
+    # HarfangLab (first-hand, 2026-12-11). Two compiled exploit pages (unique to each compile) and a decoy PNG left out.
+    '4d87be1ef0b2d4e54b5cb54a096c2825f1aac298b149787bb2ca8d8151354a62' = 'win_upd.aspx web shell that hides its output in a PNG (HarfangLab)'
+    'a653e72320c11f5f1022c54ec9428fa8003fefbd787ed193da19cee741dc8e92' = 'install.ps1 - XMRig installer (HarfangLab)'
+    '0fe8837a782e4bd6aa4e54dc1e257cf24de3d1df1aea082f6f8f0a621792190a' = 'p-19.ps1 - information stealer (HarfangLab)'
+    '7fa20980ca4f347dd9eed3c34fd2d42cca60dc609196634d2f9868349d189fef' = 'credscan6.ps1 - credential stealer run in memory (HarfangLab)'
+    '52aaa217469abbaa7c3bf1e142bc96b03c54e69a1bc575b5cb80af8e0a3bb9c6' = 'nc.ps1 credential stealer, version with an eu.org relay, from a file analysis platform (HarfangLab)'
+    'd7a626dcd4a3ccfc0ab8ed4823d734731ed0578663b25130f65c50d9af6bdddc' = 'svchost.exe - nmdl downloader (HarfangLab)'
+    '15b6d510237820ef2dc5ceb250f1889d6064c797460f2b84554fa8d62599aaeb' = 'vmware.exe - hcons-agent launcher (HarfangLab)'
+    # Divert (2026-12-11): the operator's ransomware and miner, from its exposed controller
+    'fdc48c1d1af08eda61ea3a34151c16d6d15772ea56dbea88567f6201454ec2ad' = 'r.ps1 - NMS1 ransomware that encrypts files to .nmss (Divert)'
+    '9a61586b5abb725285689e01c9b068ac8299510fd6cb3307f2634d89ba8cc08e' = 'mine.cmd - miner bootstrap of the same operator (Divert)'
 }
 # END GENERATED IOC Hashes
 # December 8, 2026 .NET Framework fixes, from Microsoft's MSRC update guide (CVE-2026-142748, revision 2.1).
@@ -655,15 +719,19 @@ function Test-IdentityShell([byte[]]$Bytes) {
     ($t -match 'x64proc=') -and ($t -match 'x64os=')
 }
 # Huntress (YARA NemesIIS_VB_CodeDOM_Breakout): the generated VB source of the published exploit. It holds the carrier path,
-# a static constructor that writes the response, a U+2028 line break and a curly quote, and at least two of the statements
-# that repair the code after the breakout. Read as UTF-8 and as UTF-16, as the rule does.
-$script:BreakoutParts  = @('#ExternalSource\(', 'Shared Sub New', 'HttpContext\.Current\.Response', 'aspnet_webadmin', '[/\\]Windows[/\\]WinSxS[/\\]', '[/\\]default\.aspx')
-$script:BreakoutGuards = @('#If P=0', 'Sub R(__ctrl)', '#Const P=1', '#EndIf')
+# a static constructor that uses the request or response, a U+2028 line break and a curly quote, and at least two of the
+# statements that repair the code after the breakout. Read as UTF-8 and as UTF-16, as the rule does. Lupovis: the Sorry
+# loader and a SharePoint machine-key stealer rename the repair statements (#If n=0, Sub P(__ctrl)), break lines inside
+# expressions with U+2028 (\s matches it), compile pages of RD Web Access (tsportalwebpart, tsportalwebfeed) as well as the
+# Web Site Administration Tool, and the stealer compiles C# from the request with CompileAssemblyFromSource.
+$script:BreakoutParts  = @('#ExternalSource\(', '[/\\]Windows[/\\]WinSxS[/\\]', 'aspnet_webadmin|tsportalweb(part|feed)', '[/\\]\w+\.aspx',
+    'HttpContext\s*\.\s*Current\s*\.\s*(Response|Request)', 'Shared\s+Sub\s+New|CompileAssemblyFromSource')
+$script:BreakoutGuards = @('#If\s+\w+\s*=\s*0', 'Sub\s+\w+\s*\(\s*__ctrl\s*\)', '#Const\s+\w+\s*=\s*1', '#End\s*If')
 function Test-BreakoutSource([byte[]]$Bytes) {
     foreach ($t in [Text.Encoding]::UTF8.GetString($Bytes), [Text.Encoding]::Unicode.GetString($Bytes)) {
         if ($t.IndexOf([char]0x2028) -lt 0 -or ($t.IndexOf([char]0x201C) -lt 0 -and $t.IndexOf([char]0x201D) -lt 0)) { continue }
         if (@($BreakoutParts | Where-Object { $t -notmatch $_ }).Count) { continue }
-        if (@($BreakoutGuards | Where-Object { $t.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -ge 2) { return $true }
+        if (@($BreakoutGuards | Where-Object { $t -match $_ }).Count -ge 2) { return $true }
     }
     $false
 }
@@ -692,7 +760,8 @@ function Get-CompilationTempDirs([string[]]$Paths) {
 }
 # Huntress (Sigma, event 4663): the exploit's footprint in file and registry auditing. Each needs a SACL on the path.
 # The carrier read alone is rated High here (as in 2.x); Huntress rates it Medium and the pairing below Critical.
-function Test-CarrierRead4663($D) { $D['ProcessName'] -match 'w3wp\.exe' -and $D['ObjectName'] -match 'WinSxS.*default\.aspx' }
+# Lupovis: the Sorry loader also compiles RD Web Access pages from WinSxS (Default.aspx, WebFeed.aspx), so any .aspx counts.
+function Test-CarrierRead4663($D) { $D['ProcessName'] -match 'w3wp\.exe' -and $D['ObjectName'] -match 'WinSxS.*\.aspx$' }
 $script:CodegenFileRx = '\\Temporary ASP\.NET Files\\.*\\(App_Web_[^\\]+\.dll|[^\\]+\.(vb|cmdline|rsp))$'
 # w3wp.exe or vbc.exe writes generated code (%%4417 WriteData, %%4418 AppendData) into the compile cache.
 function Test-CodegenWrite4663($D) { $D['ProcessName'] -match '\\(w3wp|vbc)\.exe$' -and $D['AccessList'] -match '%%441[78]' -and $D['ObjectName'] -match $CodegenFileRx }
@@ -870,21 +939,24 @@ function Get-BoundedFiles {
 $IpRegex     = '(?<![\d.])(' + (($IocIPs | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![\d.])'
 $DomainRegex = '(' + (($IocDomains | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
 
-# Command-line / script content seen in exploitation (Field Effect, Rapid7, Sophos via Field Effect)
+# Command-line / script content seen in exploitation (Field Effect, Rapid7, Sophos via Field Effect). The stagers ask for
+# /Swagger/<word>/ver2/ (HoneyLabs: Display, Define, DoFor, Recite). Datadog: svchost.exe --supervise is the EtherHiding
+# implant's watchdog mode.
 $CmdRegex = @(
     'NEMESIIS', 'ENDNMSS', 'echo RCEM?:', 'ARTEX-P5-', 'AutoGenKeys', 'c:"?machineKey', 'zz_probe',
     'set /p=', 'certutil(\.exe)?["]?\s+.{0,400}-(decode|urlcache)', 'DownloadString', 'iex\s*\(\s*irm',
     '-f\s*\[char\]47', 'findstr\s+/i\s+"?physicalPath', '@@[0-9a-fA-F]{10}:\d+:[BE]@@',
     'echo HG[0-9a-fA-F]{8}', 'echo NMT\d', 'hdbnljaf', 'filebin', '169\.254\.169\.254',
-    'metadata\.google\.internal', 'wlan show profiles', 'avkiller', 'winsvc\.exe', 'svchost\.exe"?\s+--(bypass|nosb)',
-    'AGHelper', 'nm-helper', 'v8agent', 'Swagger/(Display|Define)/ver2', 'AWS_ACCESS_KEY_ID', 'DATABASE_URL',
+    'metadata\.google\.internal', 'wlan show profiles', 'avkiller', 'winsvc\.exe', 'svchost\.exe"?\s+--(bypass|nosb|supervise)',
+    'AGHelper', 'nm-helper', 'v8agent', 'Swagger/\w+/ver2', 'AWS_ACCESS_KEY_ID', 'DATABASE_URL',
     'EdgeComponentStaging', 'ProgramData\\netsvc', 'set /a \d{6,}-1', 'MARKEROK',
     '//3024601841[:/]',
     # HoneyLabs: recon marker, probe and output files, payload names, the miner's Monero wallet
-    'echo NMS-[0-9a-fA-F]{12}', 'nem_probe', 'nms\d{4,}\.txt', 'client_console\.exe', 'WebGrease\.Ext\.dll',
+    'echo NMS-[0-9a-fA-F]{12}', 'nem_probe', 'nms[0-9a-fA-F]{4,}\.txt', 'client_console\.exe', 'WebGrease\.Ext\.dll',
     '88Qy822SRP82GzmPnGFga8D3sCKm4JkZnFAst46UEeaDaWDhdxQA8mp3G2Z3J2AU5yZmuPR6o4reBDDc2XghR6SASRve2s9',
-    # Acronis TRU, Kaseya, Sophos: the nms / nc.ps1 cloud-credential stealer (output parts, C2 variable, build tag, loader)
-    'nemesis_part_', 'NEM_C2', 'nms-6f2a91c4', 'nemesis_collect', 'ps_7194d050',
+    # Acronis TRU, Kaseya, Sophos: the nms / nc.ps1 cloud-credential stealer (output parts, C2 variable, build tag, loader).
+    # Lupovis, HarfangLab: X-Nemesis-Token, the header it sends to its relay (outbound, so it is not in IIS logs)
+    'nemesis_part_', 'NEM_C2', 'nms-6f2a91c4', 'nemesis_collect', 'ps_7194d050', 'X-Nemesis-Token',
     # Tool markers: NMSXMARK (Kaseya), __NEM_ (Huntress), __NO_WEBCONFIG__ (Elastic)
     'NMSXMARK', '__NEM_', '__NO_WEBCONFIG__',
     # Arctic Wolf: the TdAgent loader downloads nw2.exe and saves it as nwt.exe; the second-wave ransomware script
@@ -893,7 +965,12 @@ $CmdRegex = @(
     # the in-memory encryptor
     'DeviceHealth_(marker_)?[0-9a-fA-F]{10}', 'nemesis_url', 'FileEncryptor20',
     # Symantec: the c2py installer folder and the NemesIIS-VBS stager switch. HoneyLabs: an execution check
-    'c2py_install', '-Detachneng', 'echo NEMESIS_OK'
+    'c2py_install', '-Detachneng', 'echo NEMESIS_OK',
+    # Lupovis, SOCRadar: a chisel client opening a reverse SOCKS proxy from the web server
+    '\bR:socks',
+    # HarfangLab: output delimiters, the credscan<n>.ps1 credential stealer and dllhostx.exe (the cve.exe implant). Divert:
+    # the miner copies started by the XMRIGM task
+    '==SITES==', '##SYSINFO##', 'credscan\d+\.ps1', 'dllhostx\.exe', 'svcst2\.exe', 'lsass3\.exe', 'winlg5\.exe'
 ) -join '|'
 # Machine-key theft (Field Effect, Rapid7, Huntress): file search, registry, appcmd / aspnet_regiis, in-process reflection,
 # WebConfigurationManager.GetSection("system.web/machineKey") (Huntress)
@@ -1049,8 +1126,15 @@ function Test-SqlRiskyOption([string]$Text) {
 # File names dropped in Temp folders (section 4). n<12 hex>.txt: write-probe leftovers in the 360 cases. nwt.exe,
 # tdup_trace.log and .X<6 hex>-u: the TdAgent backdoor (Arctic Wolf). nemesis_url-main_<PID>.txt: the Sorry loader's staging
 # record (Huntress). <name>.exe_<n>.b64: a payload sent in Base64 chunks (Symantec: cve.exe, GodPotato.exe; Field Effect:
-# svchost.exe). lib_<random>.b64: the second Field Effect web-shell drop.
-$TempNameRegex = '^(o_[A-Za-z0-9]{6}\.txt|KB\d+\.tmp|s\.b64|p\.ps1|svc\.exe|svchost\.exe|gp\.exe|iis2\.exe|nm-helper\.exe|winsvc\.exe|cve\.exe|nw\.exe|install\.ps1|zz_probe\.txt|nmx_[0-9a-fA-F]{8}\.txt|nem_[0-9a-fA-F]{8}\.txt|n[0-9a-fA-F]{12}\.txt|nem_probe\.txt|nn\.txt|nms\d{4,}\.txt|client_console\.exe|PotatoRun\.exe(\.b64)?|WebGrease\.Ext\.dll|hdbnljaf.*|o|e|WINMM\.dll|zoom\.exe|config_oegzvp\.tmp|avkiller.*\.zip|a\.zip|b\.bat|b\.dat|netsrv\.exe|netsvc\.exe|m15\.dll|install-1\.bat|nemesis_part_\d+\.txt|nemesis_collect\.ps1|ps_7194d050\.dat|nwt\.exe|tdup_trace\.log|\.X[0-9a-fA-F]{6}-u|nemesis_url-main_\d+\.txt|(cve|GodPotato|svchost)\.exe_\d+\.b64|lib_[A-Za-z0-9]+\.b64)$'
+# svchost.exe). lib_<random>.b64: the second Field Effect web-shell drop. nms<digits or hex>.txt: command output
+# (HoneyLabs, HarfangLab).
+$TempNameRegex = '^(o_[A-Za-z0-9]{6}\.txt|KB\d+\.tmp|s\.b64|p\.ps1|svc\.exe|svchost\.exe|gp\.exe|iis2\.exe|nm-helper\.exe|winsvc\.exe|cve\.exe|nw\.exe|install\.ps1|zz_probe\.txt|nmx_[0-9a-fA-F]{8}\.txt|nem_[0-9a-fA-F]{8}\.txt|n[0-9a-fA-F]{12}\.txt|nem_probe\.txt|nn\.txt|nms[0-9a-fA-F]{4,}\.txt|client_console\.exe|PotatoRun\.exe(\.b64)?|WebGrease\.Ext\.dll|hdbnljaf.*|o|e|WINMM\.dll|zoom\.exe|config_oegzvp\.tmp|avkiller.*\.zip|a\.zip|b\.bat|b\.dat|netsrv\.exe|netsvc\.exe|m15\.dll|install-1\.bat|nemesis_part_\d+\.txt|nemesis_collect\.ps1|ps_7194d050\.dat|nwt\.exe|tdup_trace\.log|\.X[0-9a-fA-F]{6}-u|nemesis_url-main_\d+\.txt|(cve|GodPotato|svchost)\.exe_\d+\.b64|lib_[A-Za-z0-9]+\.b64)$'
+# HarfangLab, HoneyLabs: command output written to the web root as nms<digits or hex>.txt, so it can be downloaded.
+$WebOutputNameRx = '^nms[0-9a-f]{4,}\.txt$'
+# Temp file names that one vendor reported and that are short or plain, so Medium: SOCRadar's global campaign (cs_sync.exe
+# is a chisel client; zcs.exe, recon2.bat, deliver.out, srv.bin, zcj_sam.hiv and zcj_sys.hiv are staging and hive copies)
+# and the pentest crew Lupovis described (ps64.exe PrintSpoofer, also SOCRadar; up2.ps1, cred1-6.ps1, collect2.ps1).
+$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1)$'
 # Web shell names, for files in web roots and requests in the IIS log: w<8 hex> (Field Effect), _vti_<6 hex> (Huntress, in
 # aspnet_client / system_web / Config / App_Start), svc_<6> (Kaseya), settings_prod_* (Elastic), nxw3b (Cynet),
 # inject_memshell (Kaseya), win_upd (Sophos telemetry), resp1a2b3 and nms_k7p (Arctic Wolf: ASPX files exploit payloads
@@ -1058,15 +1142,18 @@ $TempNameRegex = '^(o_[A-Za-z0-9]{6}\.txt|KB\d+\.tmp|s\.b64|p\.ps1|svc\.exe|svch
 $WebShellNames = 'w[0-9a-f]{8}|_vti_[0-9a-f]{6}|svc_[0-9a-z]{6}|settings_prod_[\w.-]+|nxw3b|inject_memshell|win_upd|resp1a2b3|nms_k7p'
 $WebShellNameRx = "^($WebShellNames)\.aspx$"   # used with -match: case does not matter
 # Shell names from one vendor each, or short and plain, so Medium: ant.aspx (Arctic Wolf, AntSword-compatible),
-# lib_<random>.aspx (Field Effect), default_<4 letters>.ashx (Field Effect default_jsbg, HoneyLabs default_ojps) and any
-# .q7x page (SOCRadar: a web.config change made .q7x an ASP.NET page, so the shells did not end in .aspx).
-$ReportedShellNames = 'ant\.aspx|lib_[A-Za-z0-9]+\.aspx|default_[a-z]{4}\.ashx|[\w.-]+\.q7x'
+# lib_<random>.aspx (Field Effect), default_<4 letters>.ashx (Field Effect default_jsbg, HoneyLabs default_ojps), any
+# .q7x page (SOCRadar: a web.config change made .q7x an ASP.NET page, so the shells did not end in .aspx), nx and Nxploited
+# (Lupovis: the Nxploited tool's shell names), z1-z9.aspx and payload.aspx (Lupovis: the pentest crew) and cache_y3rso1.aspx
+# (SOCRadar: a loader route).
+$ReportedShellNames = 'ant\.aspx|lib_[A-Za-z0-9]+\.aspx|default_[a-z]{4}\.ashx|[\w.-]+\.q7x|nx\.(aspx|php)|Nxploited\.(aspx|php)|z[1-9]\.aspx|payload\.aspx|cache_y3rso1\.aspx'
 $ReportedShellNameRx = "^($ReportedShellNames)$"
 # 360 (Weaxor, a Mallox rebrand): the ransomware runs as System32\svchost.<random>.exe (svchost.Wbrqd.exe in the case 360
 # described) and encrypted files end in .wxx (NEM-RANSOM-001). Arctic Wolf: in a second-wave case the ransomware renamed
-# files to .sorry and .tmpab. Huntress, Unit 42: .tmpac for configuration files.
+# files to .sorry and .tmpab. Huntress, Unit 42: .tmpac for configuration files. Divert: .nmss, the NMS1 ransomware that a
+# NemesIIS operator ran (r.ps1).
 $script:FakeSvchostRx = '^svchost\.[A-Za-z0-9]{3,12}\.exe$'
-$script:RansomExtRx = '\.(wxx|sorry|tmpab|tmpac)$'
+$script:RansomExtRx = '\.(wxx|sorry|tmpab|tmpac|nmss)$'
 # File names that attackers used but that are also common for legitimate installers. On an old or validly signed file
 # the name alone is Medium. Published hashes are checked on the file either way.
 $GenericIocNames = @('install.ps1')
@@ -1089,34 +1176,41 @@ function Test-FileIoc([string]$Path, [string]$Context) {
 }
 # Run-key value names that are indicators (Acronis: WinComponent; N-able: WinHealthMonitor under the user Run key;
 # Elastic: WinHost, pointing to C:\ProgramData\WinHost\winhost.exe; Acronis TRU: suFvKXWtWck; Arctic Wolf: WinNetCacheSvc
-# under the user Run key, the TdAgent backdoor).
-$RunKeyIocNames = @('WinComponent', 'WinHealthMonitor', 'WinHost', 'suFvKXWtWck', 'WinNetCacheSvc')
+# under the user Run key, the TdAgent backdoor; Datadog: GoogleUpdeter, the Go implant's start-up entry).
+$RunKeyIocNames = @('WinComponent', 'WinHealthMonitor', 'WinHost', 'suFvKXWtWck', 'WinNetCacheSvc', 'GoogleUpdeter')
 # Scheduled-task names that are indicators: WinComponent, WinUpdate, WinWatchdog (Field Effect, Acronis TRU),
 # MicrosoftEdgeUpdateTask<4 hex> (Huntress; the real ones end in MachineCore / MachineUA / User...), WinHostUpdate and
 # WinHostBoot (Elastic), ZV7HqjIjz5 and ZV7HqjIjz5Svc (Acronis TRU), npp_<digits> at start-up and npp_<digits>m every
 # five minutes (Lupovis), WinNetCacheSvc every ten minutes and WinNetCacheSvcBoot at start-up (Arctic Wolf, TdAgent).
 # c2pytmp and c2sys (Symantec, the c2py implant). \Microsoft\Windows\DeviceHealth\D<10 hex> (Huntress, Unit 42: the Sorry
-# ransomware task, deleted after it runs, so events 4698 and 106 may be the only trace). Elastic's WindowsTask and
-# SOCRadar's \Microsoft\Network\svcn (a chisel client every 15 minutes) are plain names other software could use: Medium.
-# $Name is a task name or a full task path.
+# ransomware task, deleted after it runs, so events 4698 and 106 may be the only trace). SysSh2 (SOCRadar: SYSTEM
+# execution in the global campaign). XMRIGM (Divert: starts the miner every two minutes). Elastic's WindowsTask,
+# SOCRadar's \Microsoft\Network\svcn (a chisel client every 15 minutes) and the pentest crew's SYSTEM tasks (Lupovis:
+# ScanNet, CredHunt, UL2, POST2, CRED3-CRED6, W1, WPUT, FIX1, SCAN1, UPLOAD1) are plain names other software could use:
+# Medium. $Name is a task name or a full task path.
 function Get-IocTaskSeverity([string]$Name) {
     $leaf = $Name.Substring($Name.LastIndexOf('\') + 1)
     if ($leaf -in 'WinComponent', 'WinUpdate', 'WinWatchdog', 'WinHostUpdate', 'WinHostBoot', 'ZV7HqjIjz5', 'ZV7HqjIjz5Svc',
-        'WinNetCacheSvc', 'WinNetCacheSvcBoot', 'c2pytmp', 'c2sys' -or
+        'WinNetCacheSvc', 'WinNetCacheSvcBoot', 'c2pytmp', 'c2sys', 'SysSh2', 'XMRIGM' -or
         $leaf -match '^(MicrosoftEdgeUpdateTask[0-9a-f]{4}|npp_\d+m?)$' -or $Name -match '\\Microsoft\\Windows\\DeviceHealth\\D[0-9a-f]{10}$') { 'High' }
-    elseif ($leaf -eq 'WindowsTask' -or $Name -match '\\Microsoft\\Network\\svcn$') { 'Medium' }
+    elseif ($leaf -in 'WindowsTask', 'ScanNet', 'CredHunt', 'UL2', 'POST2', 'CRED3', 'CRED4', 'CRED5', 'CRED6', 'W1', 'WPUT', 'FIX1',
+        'SCAN1', 'UPLOAD1' -or $Name -match '\\Microsoft\\Network\\svcn$') { 'Medium' }
 }
+# SOCRadar: services named zc and 14 or more digits, made by Impacket-style remote execution in the global campaign.
+function Test-OperatorServiceName([string]$Name) { $Name -match '^zc\d{14,}$' }
 # Files and folders with a random part in the name, matched on the full path (section 4). Sorry ransomware (Huntress, Unit
 # 42): the DeviceHealth_<10 hex> work folder (payload.dat, project.xml, task.xml) and DeviceHealth_marker_<10 hex>.txt in
 # ProgramData, and the loader's SystemTemp\nemesis_url folder; Windows\Temp\H_<6 hex> (Unit 42 only: Medium). c2py
 # (Symantec): pythonw.exe in a 32-hex folder under ProgramData\Microsoft\Windows\Caches. SOCRadar: the svcd agent and
-# svcnet.exe, a modified chisel (one vendor, plain names: Medium).
+# svcnet.exe, a modified chisel (one vendor, plain names: Medium). Datadog: the Go implant copies itself to
+# ProgramData\windows-check-tools.exe (one vendor: Medium).
 $script:DropPathRules = @(
     @{ Rx = '\\ProgramData\\DeviceHealth_(marker_)?[0-9a-f]{10}(\.txt)?(\\|$)'; Sev = 'High'; Note = 'Sorry ransomware staging (Huntress, Unit 42)' }
     @{ Rx = '\\SystemTemp\\nemesis_url(\\|$)'; Sev = 'High'; Note = 'Sorry ransomware loader staging (Unit 42)' }
     @{ Rx = '\\Windows\\Temp\\H_[0-9a-f]{6}$'; Sev = 'Medium'; Note = 'Sorry ransomware loader staging folder (Unit 42 only)' }
     @{ Rx = '\\ProgramData\\Microsoft\\Windows\\Caches\\[0-9a-f]{32}\\pythonw\.exe$'; Sev = 'Medium'; Note = 'c2py implant location (Symantec)' }
     @{ Rx = '\\ProgramData\\(svcd\\svcd|svcnet)\.exe$'; Sev = 'Medium'; Note = 'custom agent or modified chisel (SOCRadar)' }
+    @{ Rx = '\\ProgramData\\windows-check-tools\.exe$'; Sev = 'Medium'; Note = 'Go backdoor copy (Datadog)' }
 )
 function Get-DropArtifact([string]$Path) { foreach ($r in $DropPathRules) { if ($Path -match $r.Rx) { return $r } } }
 
@@ -1230,7 +1324,7 @@ $SharedInfraIPs = @(
     '34.92.77.26','34.93.254.86','35.197.168.49','35.200.45.59','35.204.214.57','35.229.144.230',
     '35.241.105.140','35.243.124.230','182.134.26.223',
     '146.19.49.222','178.128.254.135','188.166.115.134','178.62.241.102','188.166.49.40','68.183.1.199',
-    '142.93.137.231','167.99.218.171','159.223.237.211'
+    '142.93.137.231','167.99.218.171','159.223.237.211','58.151.88.135','104.248.205.91','206.189.14.15'
 )
 function Get-NetIocRating([string]$Text) {
     $specific = $false
@@ -1312,10 +1406,13 @@ $script:LogFieldsSeen = New-Object 'System.Collections.Generic.HashSet[string]' 
 # carries a dropper token, X-NemesIIS marks the reply. X-Token (a public exploit) is left out: applications use that name.
 # Arctic Wolf: X-VulTriggered marks the reply of a key-theft payload, X-Proof, X-Whoami and X-Out carry output. X-Rid (a
 # request id) is left out for the same reason as X-Token. Unit 42: X-ATOUXL carries the Sorry loader's payload URL.
+# Lupovis: X-NxD (Nxploited) and X-NMSX (the pentest crew) mark the reply. SOCRadar: X-K (key), X-Op, X-Exe, X-Args and
+# X-Dst drive the global campaign's loader; X-Sid is left out (a session id).
 $script:ImplantHeaderFields = @('x-cmd', 'cs(x-cmd)', 'x-p', 'cs(x-p)', 'x-marker', 'cs(x-marker)', 'sc(x-marker)', 'x-nt', 'cs(x-nt)', 'sc(x-nt)',
     'x-c', 'cs(x-c)', 'x-f', 'cs(x-f)', 'x-s', 'cs(x-s)', 'x-implant-token', 'cs(x-implant-token)', 'x-nemesiis', 'sc(x-nemesiis)',
     'x-vultriggered', 'sc(x-vultriggered)', 'x-proof', 'sc(x-proof)', 'x-whoami', 'sc(x-whoami)', 'x-out', 'sc(x-out)',
-    'x-atouxl', 'cs(x-atouxl)')
+    'x-atouxl', 'cs(x-atouxl)', 'x-nxd', 'sc(x-nxd)', 'x-nmsx', 'sc(x-nmsx)',
+    'x-k', 'cs(x-k)', 'x-op', 'cs(x-op)', 'x-exe', 'cs(x-exe)', 'x-args', 'cs(x-args)', 'x-dst', 'cs(x-dst)')
 function Get-ImplantHeaderValue($Fields, $Values) {
     foreach ($n in $ImplantHeaderFields) { $x = Get-W3CValue $Fields $Values $n; if ($x) { return $x } }
     ''
@@ -1662,9 +1759,12 @@ $script:LogPatterns = [ordered]@{
     'Public PoC marker in the URL'       = @{ Sev = 'High';   Rx = 'x-vultriggered|hackedhacked' }   # Arctic Wolf; the first write-up's marker
     'PoC marker from a community pack'   = @{ Sev = 'Medium'; Rx = $CommunityMarkerRx }   # ubais7, Tenrion618
     'Exploit probe path (Arctic Wolf)'   = @{ Sev = 'Medium'; Rx = '/(nemesiis-probe\.aspx|NonexistantProbe\.aspx\.js|Probe\.ashx|iisstart\.htm\.js)' }
-    'VB source in the URL'               = @{ Sev = 'High';   Rx = 'Shared(\+|%20|\s)Sub(\+|%20|\s)New|HttpContext\.Current|__ctrl\b|AppContextSwitches|_useLegacyPathHandling' }
+    'VB source in the URL'               = @{ Sev = 'High';   Rx = 'Shared(\+|%20|\s)Sub(\+|%20|\s)New|HttpContext\.Current|__ctrl\b|AppContextSwitches|_useLegacyPathHandling|CSharpCodeProvider|CompileAssemblyFromSource' }
     'VB conditional compile in the URL' = @{ Sev = 'Medium'; Rx = '(#|%23)(If|Const|End(\+|%20)?If|ExternalSource)(?![a-z])' }
     'Command output read-back o_xxxxxx.txt' = @{ Sev = 'High'; Rx = '/o_[a-z0-9]{6}\.txt' }
+    'Command output read-back nms<hex>.txt' = @{ Sev = 'High'; Rx = '/nms[0-9a-f]{4,}\.txt' }   # HarfangLab, HoneyLabs
+    # NCSC-FI: a plain quote or a full-width comma %u-encoded in the URL path (one source, so Medium)
+    '%u-encoded quote or comma in the URL path (NCSC-FI)' = @{ Sev = 'Medium'; Rx = '(?<=\s)/[^\s?]*%u(0022|ff0c)' }
     'Command in parameter c'             = @{ Sev = 'Medium'; Rx = '(?<=[\s&])c=(cmd|whoami|powershell|pwsh|certutil|ipconfig|systeminfo|tasklist|netstat|hostname)(\.exe)?(\+|%20|&|\s|$)' }   # HoneyLabs
     'NemesIIS tool user agent'           = @{ Sev = 'Medium'; Rx = 'nemesiis' }
     '"..." path segment (3+ dots)'       = @{ Sev = 'Medium'; Rx = '(/|%2f)\.{3,}(/|%2f|\\|%5c|\s)' }
@@ -2034,6 +2134,7 @@ foreach ($s in Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) {
     if ($fakeSvchost -or $pn -match $SuspPath -or (Test-CmdIoc $pn)) {
         Add-Finding 'Suspicious service' 'High' "$($s.Name) [$($s.State)/$($s.StartMode) as $($s.StartName)]: $pn"
     }
+    if (Test-OperatorServiceName $s.Name) { Add-Finding 'Service name of a NemesIIS operator (SOCRadar)' 'Medium' "$($s.Name) [$($s.State)/$($s.StartMode)]: $pn" }
     $exe = Get-ExePath $pn
     if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
         $sig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction SilentlyContinue
@@ -2217,7 +2318,8 @@ foreach ($sd in "$env:windir\System32", "$env:windir\SysWOW64") {
 }
 # Names with a random part (Get-DropArtifact). A folder is reported once and the files in it are hashed.
 $dropGlobs = "$env:ProgramData\DeviceHealth_*", "$env:windir\SystemTemp\nemesis_url", "$env:windir\Temp\H_*",
-    "$env:ProgramData\Microsoft\Windows\Caches\*\pythonw.exe", "$env:ProgramData\svcd\svcd.exe", "$env:ProgramData\svcnet.exe"
+    "$env:ProgramData\Microsoft\Windows\Caches\*\pythonw.exe", "$env:ProgramData\svcd\svcd.exe", "$env:ProgramData\svcnet.exe",
+    "$env:ProgramData\windows-check-tools.exe"
 foreach ($it in Get-Item -Path $dropGlobs -Force -ErrorAction SilentlyContinue) {
     $r = Get-DropArtifact $it.FullName
     if (-not $r) { continue }
@@ -2225,7 +2327,7 @@ foreach ($it in Get-Item -Path $dropGlobs -Force -ErrorAction SilentlyContinue) 
     $files = if ($it.PSIsContainer) { @(Get-ChildItem -LiteralPath $it.FullName -File -Force -ErrorAction SilentlyContinue | Select-Object -First 50) } else { @($it) }
     foreach ($f in $files) { if ($f.Length -lt 100MB) { Test-FileIoc $f.FullName 'drop path' } }
 }
-$ransomFiles = New-Object System.Collections.Generic.List[string]   # *.wxx, *.sorry, *.tmpab, *.tmpac in Temp and web roots, reported after section 5
+$ransomFiles = New-Object System.Collections.Generic.List[string]   # *.wxx, *.sorry, *.tmpab, *.tmpac, *.nmss in Temp and web roots, reported after section 5
 $walked = 0
 :temps foreach ($td in $tempDirs) {
     if (Test-OverBudget '4. Dropped files and hashes') { break }
@@ -2237,6 +2339,7 @@ $walked = 0
             $signer = Get-GenericNameSigner $f
             Add-Finding 'Suspicious temp file' (Get-IocFileSeverity $f.Name $recent ([bool]$signer)) "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime))$(if ($signer) { ", validly signed by $signer" })"
         }
+        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One vendor reported this name (SOCRadar or Lupovis)." }
         if ($recent -and $f.Extension -in '.exe', '.dll', '.ps1', '.tmp', '.zip', '.bat', '' -and $f.Length -lt 100MB) { Test-FileIoc $f.FullName 'temp' }
     }
 }
@@ -2327,13 +2430,14 @@ $walked = 0
         if ($f.Name -eq 'sh.aspx') { $shAspx.Add($f) }
         elseif ($f.CreationTime -ge $Since -and $f.Extension -in $stageExt) { $staged.Add($f) }
         if ($f.Name -eq 'zz_probe.txt') { Add-Finding 'Write probe file' 'High' $f.FullName; continue }
+        if ($f.Name -match $WebOutputNameRx) { Add-Finding 'Command output file in web root' 'High' "$($f.FullName) (created $($f.CreationTime)): exploit tools write command output here to download it (HarfangLab, HoneyLabs)"; continue }
         # The directive is at the top of the page: the first 40 lines are enough.
         if ($f.Extension -in '.aspx', '.ascx', '.master' -and $f.Length -lt 5MB -and $linePragmaPages.Count -lt 1000 -and
             (Test-LinePragmasDirective ((Get-Content -LiteralPath $f.FullName -TotalCount 40 -ErrorAction SilentlyContinue) -join "`n"))) { $linePragmaPages.Add($f.FullName) }
         if ($f.Extension -notin '.aspx', '.ashx', '.asmx', '.asax', '.ascx', '.config', '.dll', '.cshtml', '.q7x') { continue }
         $new = ($f.CreationTime -ge $Since -or $f.LastWriteTime -ge $Since)
         if ($f.Name -match $WebShellNameRx) { Add-Finding 'Web shell name pattern' 'High' "$($f.FullName) (created $($f.CreationTime))"; continue }
-        if ($f.Name -match $ReportedShellNameRx) { Add-Finding 'Web shell name (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime)). One vendor reported this name (ant.aspx: Arctic Wolf; lib_*.aspx, default_*.ashx: Field Effect, HoneyLabs; *.q7x: SOCRadar)." }
+        if ($f.Name -match $ReportedShellNameRx) { Add-Finding 'Web shell name (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime)). One vendor reported this name (ant.aspx: Arctic Wolf; lib_*.aspx, default_*.ashx: Field Effect, HoneyLabs; *.q7x, cache_y3rso1.aspx: SOCRadar; nx, Nxploited, z1-z9.aspx, payload.aspx: Lupovis)." }
         if ($new) {
             $shell = $false
             if ($f.Extension -ne '.config' -and $f.Length -lt 5MB) { try { $shell = Test-IdentityShell ([IO.File]::ReadAllBytes($f.FullName)) } catch { $shell = $false } }
@@ -2594,7 +2698,7 @@ Write-Section '9. Data exfiltration and stolen keys'
 if (-not $OnlyIisLogs -and (Start-Step '9. Data exfiltration and stolen keys')) {   # 9a-9i are host inspection; 9g correlation (below) runs in every mode
 
 if ($ransomFiles.Count) {
-    Add-Finding 'Encrypted files (ransomware extension)' 'High' "$($ransomFiles.Count) file(s) with a ransomware extension (.wxx Weaxor, .sorry or .tmpab) in Temp or web roots, for example $(($ransomFiles | Select-Object -First 3) -join '; ')" -EvidenceType PostExploitationActivity -Confidence High -RuleId 'NEM-RANSOM-001'
+    Add-Finding 'Encrypted files (ransomware extension)' 'High' "$($ransomFiles.Count) file(s) with a ransomware extension (.wxx Weaxor, .sorry or .tmpab Sorry, .nmss NMS1) in Temp or web roots, for example $(($ransomFiles | Select-Object -First 3) -join '; ')" -EvidenceType PostExploitationActivity -Confidence High -RuleId 'NEM-RANSOM-001'
 }
 # --- 9a. Attacker output files that contain keys / config / secrets (Rapid7: these were read back by the attacker)
 $KeyRx = 'validationKey|decryptionKey|machineKey|AutoGenKey|connectionString|password|AWS_SECRET_ACCESS_KEY|@@[0-9a-fA-F]{10}:\d+:B@@|NEMESIIS\w*0[0-3]|S-1-5-82-'
