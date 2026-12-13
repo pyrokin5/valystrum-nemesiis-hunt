@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-13
+
+An eleventh source pass (2026-12-13) and a search for sources outside the United States: new reports from Datadog,
+Darktrace, Blumira, HarfangLab (France) and Divert, five Lupovis posts, SOCRadar's write-up of a global campaign, the
+NCSC-FI warning (Finland) and the HoneyLabs entries of 13 December (see docs/SOURCES.md). 77 new indicators, 525 in all.
+
+### Added
+- Exploit code in the ASP.NET compile cache (Lupovis): `NEM-CACHE-001` also finds the Sorry ransomware loader and a SharePoint machine-key stealer in generated VB source. They rename the repair statements (`#If n=0`, `Sub P(__ctrl)`), break lines inside expressions with U+2028, compile RD Web Access pages (`tsportalwebpart`, `tsportalwebfeed`) as well as the Web Site Administration Tool, and the stealer compiles C# from the request with `CompileAssemblyFromSource`. The 4663 carrier read (`NEM-AUDIT-001`) now counts any `.aspx` under WinSxS. In IIS logs, `CSharpCodeProvider` and `CompileAssemblyFromSource` in the URL are reported as "VB source in the URL" (High).
+- Lupovis (posts of 2026-12-10 to 2026-12-13):
+  - 9 IPs (Moderate): the Sorry loader's senders and its `hello.png` payload host, two hosts that ran the `nc.ps1` cloud-credential stealer, the Nxploited operator, a machine-key stealer, a host that ran `whoami`, the pentest crew's exfiltration server and another crew's upload host.
+  - 16 SHA-256 (High): `nc.ps1` and 15 of the pentest crew's own builds. Public tools (chisel, SharpEfsPotato, SweetPotato, Rubeus, mimikatz, mimilove, rsocks) are left out.
+  - `NEM-HTTP-008` reads the reply headers `X-NxD` (Nxploited) and `X-NMSX` (the pentest crew) when a site logs them. `X-Nemesis-Token`, which `nc.ps1` sends to its relay, is matched in command and script text: it never reaches IIS logs.
+  - Medium, one vendor each: the crew's SYSTEM tasks (`ScanNet`, `CredHunt`, `UL2`, `POST2`, `CRED3` to `CRED6`, `W1`, `WPUT`, `FIX1`, `SCAN1`, `UPLOAD1`); `ps64.exe`, `up2.ps1`, `cred1.ps1` to `cred6.ps1` and `collect2.ps1` in Temp; the shell names `nx.aspx`, `nx.php`, `Nxploited.aspx`, `Nxploited.php`, `z1.aspx` to `z9.aspx` and `payload.aspx`. `R:socks` (a chisel reverse SOCKS proxy) in command lines.
+- Datadog Security Labs (2026-12-11): 8 SHA-256 (the EtherHiding implant, a Go implant, a miner installer, a coin-miner installer, a Meterpreter DLL; a public ASP web shell at Moderate), 3 C2 IPs and 2 domains; the Run value `GoogleUpdeter` (High); `C:\ProgramData\windows-check-tools.exe` (Medium); `svchost.exe --supervise` in command lines.
+- SOCRadar, global campaign (2026-12-12): 8 SHA-256 of loaders and payloads; the task `SysSh2` (High); services named `zc` and 14 or more digits (Medium); the Temp files `cs_sync.exe`, `zcs.exe`, `recon2.bat`, `deliver.out`, `srv.bin`, `zcj_sam.hiv` and `zcj_sys.hiv` (Medium); `cache_y3rso1.aspx` (Medium); the loader's request headers `X-K`, `X-Op`, `X-Exe`, `X-Args` and `X-Dst` (`NEM-HTTP-008`).
+- HarfangLab (France, its customers' telemetry, 2026-12-11): 7 SHA-256 (the `win_upd.aspx` web shell, `credscan6.ps1`, `p-19.ps1`, an XMRig installer, the nmdl downloader, the hcons-agent launcher; a second `nc.ps1` version from a file analysis platform at Moderate), 1 IP and 2 hosts; `==SITES==`, `##SYSINFO##`, `credscan<n>.ps1` and `dllhostx.exe` in command lines; `nms<hex>.txt` command output in a web root (High) and requests that read it back. The Temp and command-line checks for `nms<digits>.txt` now take hex names too.
+- Divert (2026-12-11, from an operator's exposed controller; only values that land on victim hosts): the SHA-256 of the NMS1 ransomware `r.ps1` and the miner's `mine.cmd`, files ending `.nmss` (`NEM-RANSOM-001`), the task `XMRIGM` (High), the miner copies `svcst2.exe`, `lsass3.exe` and `winlg5.exe` in command lines, and `authshieldmax.com`, the service of a Notepad++ plugin agent.
+- HoneyLabs (entries up to 2026-12-13 15:39 UTC): 4 hosts that ran code or served payloads and `28ky.co`, which serves `ins.txt` run as `%TEMP%\int.ps1` (Moderate); 3 hosts that only sent the exploit check (Low, with an expiry date). The stager path check takes any `/Swagger/<word>/ver2/` (HoneyLabs saw `DoFor` and `Recite`).
+- Darktrace (2026-12-11): an IP whose role is not stated (Moderate). Blumira (2026-12-10): a PowerShell payload host (High).
+- NCSC-FI (warning 2026-2): a plain quote or a full-width comma written as `%u0022` or `%uff0c` in the URL path is a new IIS log pattern (Medium: one source).
+
+### Changed
+- The 360 article (WeChat) was read in the original. All 11 of its records are in it and carry `last_verified` 2026-12-13.
+
 ## [2.8.0] - 2026-12-13
 
 A new source pass (2026-12-13): every source was read again, and reports from Unit 42, Symantec and Field Effect were
