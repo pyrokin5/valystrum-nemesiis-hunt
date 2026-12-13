@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-13
+
+Ideas from the community detection packs on the Sploitus list for CVE-2026-142748 (see docs/SOURCES.md). No new indicator values.
+
+### Added
+- `NEM-VS-001`: an ASP.NET 1316 or 1309 event that names a ysoserial.net gadget type (`TextFormattingRunProperties`, `ActivitySurrogateSelector`, or `ObjectDataProvider` next to ViewState or its formatters) is High / Moderate. ViewState that passed the machine-key check was deserialized, so the sender probably has the key. The first 20 events are listed.
+- App pools that run as LocalSystem, by their own `identityType` or the one in `applicationPoolDefaults`: Medium exposure. Code run through the exploit in such a pool has SYSTEM rights at once.
+- PoC markers that only community detection packs report: `@NEM@` (also `%40NEM%40`), `__nem_` and `NEMESISEND`, Medium in a logged request and Medium / Low in a compiled file in `Temporary ASP.NET Files`. They were not checked against the exploit code.
+- `X-Forwarded-For`: when a site logs the header as a custom field and `c-ip` is a private address, the client is the right-most public address in it. The per-IP summary, `SourceIP`, `NEM-CORR-001` and `NEM-HTTP-009` then use the client, and the summary names the proxy. A public `c-ip` is kept, because anyone can send the header.
+
+### Changed
+- `NEM-AV-001`: a Defender detection whose file is under `inetpub`, `wwwroot` or `Temporary ASP.NET Files`, or that Defender saw in `w3wp.exe`, is High whatever its name. A name Microsoft rated keeps its rating.
+- When the Defender cmdlets cannot be used (another antivirus, not elevated), the detection history is read from Defender's event log (1116, 1117), and the coverage table says so.
+
 ## [2.6.0] - 2026-12-12
 
 ### Added

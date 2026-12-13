@@ -4,6 +4,8 @@ This page lists every source behind the indicators and checks in this repository
 one is used, and the rules for trusting it. Nothing here was taken from memory or from a
 single summary: each page or file was downloaded and compared with the script.
 
+**Last verified: 2026-12-13 (ninth pass, release 2.7.0):** the Sploitus list for CVE-2026-142748 (100 entries of 2026-12-11 and 2026-12-12) was reviewed, and the 13 detection, hunting and lab repositories on it were read through the GitHub API at fixed commits. Four ideas were taken from them (see [Community detection packs](#community-detection-packs)). No new indicator values.
+
 **Last verified: 2026-12-12 (eighth pass, release 2.6.0):** for the indicator export, release checks and deployment notes, Microsoft Learn's pages on Defender for Endpoint indicators (overview, import, IP and domain, file), Intune Win32 apps, Azure Arc Run Command and `Invoke-Command` / `New-PSSessionOption` (5.1), the STIX 2.1 specification, GitHub's pages on immutable releases, release verification, artifact attestations, rulesets, workflow permissions and Dependabot, the README files of `actions/attest`, `actions/attest-build-provenance` and `ossf/scorecard-action`, the `gh` manual pages, the PSScriptAnalyzer compatibility rules, InjectionHunter, the GitHub runner images and the Citation File Format were read on 2026-12-12. The seventh-pass deployment pages were checked again. No indicator changes.
 
 **Last verified: 2026-12-12 (seventh pass, release 2.5.0):** for the fleet options, Microsoft Learn's pages on Intune platform scripts and Remediations, ConfigMgr Run Scripts and Defender Live Response (portal and API), Velociraptor's pages on hunting and resource limits, N-able's script FAQ, the JSON Lines format and GitHub's REST API pages on releases and rate limits were read on 2026-12-12. No indicator changes.
@@ -45,6 +47,9 @@ pages below for newer ones, and see [CONTRIBUTING.md](../CONTRIBUTING.md) to add
    community-observed, unvalidated artifact (the scanner User-Agents), it runs at **Info / Low
    confidence** and is never used for attribution. Rule purposes, limits and false positives are in
    [IOCS.md](IOCS.md#behavioural-detection-rules-engineering-heuristics).
+7. **Community detection packs are not indicator sources.** An idea from one becomes a check only when its logic
+   stands on its own (a .NET type name, a folder, a log field). Markers taken from a pack alone are Medium. No address
+   or hash is taken from a pack.
 
 ## Primary source
 
@@ -112,6 +117,27 @@ beacon persistence.
 | [Tenable FAQ](https://www.tenable.com/blog/cve-2026-142748-nemesiis-faq-remote-code-execution-in-microsoft-iis-asp-net-framework) | Context only (no indicators). Its "not yet exploited" line is out of date: see MSRC |
 | [Truesec](https://www.truesec.com/hub/blog/iis2bleed-cve-2026-145705), [Kudelski](https://kudelskisecurity.com/research/iis2bleed) | Context for IIS2Bleed (CVE-2026-145705): leaks `web.config`, including an explicit `machineKey`, over HTTP/2 or HTTP/3; no exploitation reported as of 2026-12-10; no indicators. Not used for the script: the log pattern and registry values come partly from a summary of Kudelski's page |
 | [HawkEye](https://hawk-eye.io/2026/12/nemesiis-patching-does-not-close-this-one/), [Prophet Security](https://www.prophetsecurity.ai/blog/nemesiis) | Cross-checks of machine-key theft and patch-then-rotate advice |
+
+## Community detection packs
+
+Repositories on the [Sploitus list for CVE-2026-142748](https://sploitus.com/cve/CVE-2026-142748), read on 2026-12-13
+through the GitHub API at the commit shown. Nothing was run. They are not vendor sources (trust rule 7).
+
+| Repository (commit) | Used for |
+|---|---|
+| [ubais7/NemesIIS-CVE-2026-142748-Windows-Forensics](https://github.com/ubais7/NemesIIS-CVE-2026-142748-Windows-Forensics) (`45cea2f`) | A Defender detection under `inetpub`, `wwwroot` or `Temporary ASP.NET Files`, or in `w3wp.exe`, is High, and Defender's event log 1116 / 1117 is read (`NEM-AV-001`); app pools that run as LocalSystem (exposure); the `@NEM@` and `__nem_` markers (Medium); the `X-Forwarded-For` field. It names no outside sources |
+| [Salehswt/Hunt-NemesIISBleedPass](https://github.com/Salehswt/Hunt-NemesIISBleedPass) (`727841b`) | ysoserial.net gadget type names in ASP.NET events as a sign that the machine key is known (`NEM-VS-001`) |
+| [Tenrion618/nemesiis-poc-audit](https://github.com/Tenrion618/nemesiis-poc-audit) (`06d0291`) | The `NEMESISEND<4 hex>` output marker, which it attributes to Sophos X-Ops (2026-12-09). Not checked against Sophos's pages, so Medium |
+| [merabytes/public-rules](https://github.com/merabytes/public-rules) (`732de98`) | The `X-Forwarded-For` field as the client address behind a proxy |
+| [pjcampbe11/nemesiis-detection](https://github.com/pjcampbe11/nemesiis-detection) (`0976f88`) | Nothing new: its log, process and persistence checks were already in the script. Its four Blackpoint addresses are left out (below) |
+| romit-on/NemesIIS-CVE-2026-142748-Blue-Team-Threat-Hunting-Lab, m4nbat/iis-exploit-checker-cve-2026-142748-, D1SS0WN/CVE-2026-142748-NemesIIS-Threat-Hunting, Eyoab79/Exploit-NemesIIS-CVE-2026-142748-Prevented-by-Cortex-XDR, Eyoab79/nemesiis-cortex-xdr-guide (empty), hashgraph-online/cve-2026-142748-nemesiis-iis-rce, zake1god/nemesiis-cve-2026-142748-lab | Read; nothing new |
+
+How the ideas were used:
+- `X-Forwarded-For` is used only when `c-ip` is a private address, and the right-most public entry is taken: entries to
+  its left are whatever the client sent. Neither pack says which entry it takes.
+- Of the gadget names, `TypeConfuseDelegate` is ysoserial.net's name for a chain, not a .NET type, so it never shows up
+  in an event, and its types also appear in ordinary sort errors. It is not matched.
+- Web roots are matched by folder name for `NEM-AV-001`, because the IIS configuration is read later in the run.
 
 ## Deployment tools and output formats (fleet options)
 
@@ -197,6 +223,19 @@ These pages set the formats of `tools/Export-Iocs.ps1` and the release and CI ch
 - **Not read:** GreyNoise (its live tracker is dynamic). The Huntress Sigma and YARA gists were read for 2.4.0 (fifth pass, above).
 - **Left out of the Sophos CSV on purpose:** SHA-1 hashes (the script matches SHA-256 only), domains and URLs on shared services (pastebin, catbox, filebin, GitHub raw, workers.dev, lhr.life, pinggy, nip.io, sslip.io, webhook.site) or that may be compromised legitimate sites, `169.254.169.254` (a cloud metadata address), and the rows with no note (`149.104.111.71` and `59.96.60.100` are already listed from other vendors; `149.104.111.81`, not marked as telemetry, is listed since 2.3.0 from Elastic and Kaseya). The three `nms` relays on `workers.dev` and `eu.org` are listed since 2.3.0 by exact host, from Acronis TRU. The output-file markers in the Sophos blog table were read in the original text on 2026-12-11; the script already covered all of them except `nem_<8 hex>.txt`.
 - **Community-observed scanner User-Agents:** `Nemesis-Killworld-Go` and `nemesiis-cve-2026-142748-weaponized` are matched by rule NEM-HTTP-007 at **Info / Low confidence** as context only (User-Agents are trivially spoofed and are never used for attribution). The other PoC-tool User-Agents Rapid7 added on 2026-12-11 (`NemesIIS-PoC`, `NemesIIS-Key-Go/1.0`) are **left out**: they add nothing the two matched names and the behavioural rules do not already cover.
+- **Sploitus review, 2026-12-13, left out on purpose:** the four Blackpoint Cyber addresses pjcampbe11 lists
+  (23.95.230[.]28, 134.209.196[.]5, 211.167.32[.]172, 38.91.106[.]5), because Blackpoint's page returned HTTP 403 again
+  and no other vendor lists them; the ThreatDefence-only addresses (unchanged); `67.220.7[.]79` (the Rapid7 typo fixed in
+  2.2.2); HTTP status 888 and 418 (one tool, one WAF); the Cobalt Strike `/swagger/(display|define)/ver2/` paths
+  (requests to the attacker's server, not to IIS); 4663 reads of `web.config` by `w3wp.exe` (it reads them all the
+  time); the claim that a compile error shows the exploit reached the compiler (one pack, no vendor); the packs' KB
+  lists for CVE-2026-105519 and IIS2Bleed (patch data comes from MSRC only).
+- **Sploitus review, not read:** the exploit and scanner repositories on the list (about 35); EynaExp's Nuclei templates
+  (flagged by Microsoft Defender as exploit code); the patch checkers and the interim protection tools
+  (dnobori/dn_eolpatch_261210_buag84_nemesiis_guard_win2008_to_win2025 "NemesIIS Guard", hasankokk/NemesIISGuard,
+  fism/nemesiis-host-mitigation, NinjaMinjax/CVE-2026-142748-NemesIIS-Win2012R2-Fix, centillex-labs/iis-shield); Packet
+  Storm (blocks automated access). An interim protection tool that adds an IIS module may be reported by `NEM-IIS-001`
+  or `NEM-IIS-002`: this was not checked, so compare such a finding with what you installed.
 - **Left out on purpose:** the honeypot addresses in SRA, the scanner addresses in Recon, the
   extra source addresses in ThreatDefence that no other vendor repeats, and the response
   headers of public PoCs (they are not in IIS logs and attackers change them).
@@ -214,7 +253,7 @@ These pages set the formats of `tools/Export-Iocs.ps1` and the release and CI ch
   the attack.
 - The IIS configuration (`NEM-IIS-*`) and IIS2Bleed (`NEM-HTTP-009`) checks follow the SigmaHQ, Elastic, Splunk and
   Microsoft rules above; they were not reproduced on a lab server.
-- Defender detection history and the private IOC file are the user's own data, not sources. Only the detection names in `NEM-AV-001` are matched; other detections are reported as Medium.
+- Defender detection history and the private IOC file are the user's own data, not sources. `NEM-AV-001` matches the detection names above and, for any name, a file under `inetpub`, `wwwroot` or `Temporary ASP.NET Files` or a detection in `w3wp.exe`; other detections are reported as Medium.
 - A clean report is not proof of a clean server. See the Limitations section of the
   [README](../README.md).
 

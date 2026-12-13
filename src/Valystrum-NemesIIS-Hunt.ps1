@@ -66,7 +66,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.6.0
+    Version:   2.7.0
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -99,7 +99,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.6.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.7.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -612,6 +612,12 @@ function Test-PocBytes([byte[]]$Bytes) {
     # _useLegacyPathHandling is set by reflection from inside the worker process.
     (Get-ByteText $Bytes) -match 'NEMESIIS-R|X-NemesIIS|SPLOITUS-RCE:|_useLegacyPathHandling'
 }
+# PoC markers that only public detection packs report (Medium: not checked against the exploit code): @NEM@ in a request
+# and __nem_ in a compiled page (ubais7), NEMESISEND<4 hex> closing command output (Tenrion618, citing Sophos X-Ops).
+$script:CommunityMarkerRx = '@NEM@|%40NEM%40|__nem_|NEMESISEND'
+function Test-CommunityMarkerBytes([byte[]]$Bytes) {
+    if ((Get-ByteText $Bytes) -match $CommunityMarkerRx) { $Matches[0] }
+}
 # Hudson Rock: one operator's web shell replies with identity=, user=, machine=, ..., x64proc=, x64os=.
 function Test-IdentityShell([byte[]]$Bytes) {
     $t = Get-ByteText $Bytes
@@ -735,6 +741,16 @@ function Get-IisConfigTampering([string]$Text, [bool]$Recent) {
     }
     foreach ($n in $x.SelectNodes('//modules/add[@type]')) {
         if ([string]$n.type -notmatch '^\s*(System|Microsoft)\.') { [pscustomobject]@{ Check = 'IIS managed module (not Microsoft)'; Severity = $(if ($Recent) { 'Medium' } else { 'Info' }); Detail = "$($n.name): $($n.type)$(& $where $n); compare with your known-good list" } }
+    }
+}
+# ubais7: code run through the exploit in a pool that runs as LocalSystem has SYSTEM rights at once. A pool without its own
+# identityType takes the one in applicationPoolDefaults.
+function Get-LocalSystemPools($Cfg) {
+    $def = [string]$Cfg.SelectSingleNode('//applicationPools/applicationPoolDefaults/processModel').identityType
+    foreach ($ap in $Cfg.SelectNodes('//applicationPools/add')) {
+        $id = [string]$ap.processModel.identityType
+        if (-not $id) { $id = $def }
+        if ($id -eq 'LocalSystem') { [string]$ap.name }
     }
 }
 # NEM-IIS-002: Microsoft-IIS-Configuration/Operational event 29 (SigmaHQ: logging switched off high, module added medium,
@@ -936,6 +952,34 @@ function Get-DefenderNameRating([string]$Name) {
     if ($Name -match '^(Backdoor:MSIL/(SuspIISModule|OWAStealer)|Behavior:Win32/SuspGacInstall)\b') { return @{ Sev = 'High'; Label = 'IIS module backdoor' } }
     if ($Name -match '^(Backdoor:MSIL/(GodZillaMod|Godzela)|Trojan:Win32/WebShellTerminal)\b') { return @{ Sev = 'High'; Label = 'web shell' } }
     @{ Sev = 'Medium'; Label = '' }
+}
+# NEM-AV-001 (ubais7): a detection whose file is in a web root or the compile cache, or that Defender saw in the IIS worker
+# process, hit the web server itself: High whatever its name. Web roots are matched by folder name (inetpub, wwwroot),
+# because the IIS configuration is read later in the run. Only file resources count: a detected command line that merely
+# names such a folder is not in the web server. A name Microsoft rated keeps its rating.
+$script:DefenderWebRx = '\\inetpub\\|\\wwwroot\\|\\Temporary ASP\.NET Files\\'
+function Get-DefenderRating([string]$Name, [string]$Process, [string[]]$Resources) {
+    $r = Get-DefenderNameRating $Name
+    $inWeb = ($Process -match '(^|\\)w3wp\.exe$') -or @($Resources | Where-Object { $_ -match '^(container)?file:_' -and $_ -match $DefenderWebRx }).Count
+    if (-not $r.Label -and $inWeb) { return @{ Sev = 'High'; Label = 'in the web server' } }
+    $r
+}
+# Defender's own event log, read when the Defender cmdlets fail: 1116 (detected) and 1117 (action taken), by detection ID.
+function ConvertFrom-DefenderEvents($Events) {
+    $acted = @{}
+    foreach ($e in @($Events | Where-Object Id -eq 1117)) { $acted[[string]$e.Data['Detection ID']] = $true }
+    foreach ($e in @($Events | Where-Object Id -eq 1116)) {
+        $p = [string]$e.Data['Process Name']
+        [pscustomobject]@{ Time = $e.Time; Name = [string]$e.Data['Threat Name']
+            Resources = @(([string]$e.Data['Path']) -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            Process = $(if ($p -ne 'Unknown') { $p } else { '' }); Acted = [bool]$acted[[string]$e.Data['Detection ID']] }
+    }
+}
+# NEM-VS-001 (Salehswt): a ysoserial.net gadget type named in an ASP.NET event. ViewState that passed the machine-key check
+# was deserialized and then failed. Applications never name these types; ObjectDataProvider counts only next to ViewState.
+function Get-GadgetName([string]$Message) {
+    if ($Message -match 'TextFormattingRunProperties|ActivitySurrogateSelector') { return $Matches[0] }
+    if ($Message -match 'ObjectDataProvider' -and $Message -match 'ViewState|LosFormatter|ObjectStateFormatter') { 'ObjectDataProvider' }
 }
 # NEM-RANSOM-003: an event log cleared (System 104, Security 1102). Admins clear a log now and then; several different
 # logs cleared within ten minutes is what 360 saw Weaxor do right after encrypting.
@@ -1273,16 +1317,36 @@ function Invoke-W3CStream {
     } catch { $script:LogReadIssues.Add("$(Split-Path $Path -Leaf): could not be read ($($_.Exception.GetBaseException().Message))") }
     finally { if ($reader) { $reader.Dispose() } elseif ($stream) { $stream.Dispose() }; if ($zip) { $zip.Dispose() } }
 }
+# X-Forwarded-For (merabytes, ubais7): behind a load balancer or reverse proxy, c-ip is the proxy. When a site logs the
+# header as a custom field and c-ip is a private address, the client is the right-most public address in it: the nearest
+# proxy added that one, and entries to its left are whatever the client sent. A public c-ip is kept: anyone can send the header.
+$script:XffFields = @('x-forwarded-for', 'cs(x-forwarded-for)')
+$script:PrivateIpRx = '^(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:|fe80:)'
+function Get-ForwardedClient([string]$ClientIp, [string]$Forwarded) {
+    if (-not $Forwarded -or $ClientIp -notmatch $PrivateIpRx) { return '' }
+    $ips = @(foreach ($p in ($Forwarded.Replace('+', ' ') -split ',')) {
+            $p = $p.Trim()
+            if ($p -match '^\[([0-9a-fA-F:.]+)\](:\d+)?$' -or $p -match '^(\d{1,3}(?:\.\d{1,3}){3}):\d+$') { $p = $Matches[1] }
+            $a = $null
+            if (($p -match '^\d{1,3}(\.\d{1,3}){3}$' -or $p.Contains(':')) -and [Net.IPAddress]::TryParse($p, [ref]$a)) { $p }
+        })
+    $pub = @($ips | Where-Object { $_ -notmatch $PrivateIpRx })
+    if ($pub.Count) { $pub[-1] } elseif ($ips.Count) { $ips[-1] } else { '' }
+}
 # IIS W3C access log -> normalized request records.
 function ConvertFrom-W3CLogFile {
     param([string]$Path, [datetime]$Since = [datetime]::MinValue, [int]$MaxRecords = 1000000, $Prefilter)
     Invoke-W3CStream $Path $Since {
         param($f, $v, $ln, $line)
+        $cip = Get-W3CValue $f $v 'c-ip'
+        $xff = ''; foreach ($n in $XffFields) { if (-not $xff) { $xff = Get-W3CValue $f $v $n } }
+        $fwd = Get-ForwardedClient $cip $xff
         [pscustomobject]@{
             TimestampUtc  = ConvertTo-W3CTimestamp (Get-W3CValue $f $v 'date') (Get-W3CValue $f $v 'time')
             SiteId        = Get-W3CValue $f $v 's-sitename'
             ServerIp      = Get-W3CValue $f $v 's-ip'
-            ClientIp      = Get-W3CValue $f $v 'c-ip'
+            ClientIp      = $(if ($fwd) { $fwd } else { $cip })
+            ProxyIp       = $(if ($fwd) { $cip } else { '' })
             HttpMethod    = Get-W3CValue $f $v 'cs-method'
             HostHeader    = Get-W3CValue $f $v 'cs-host'
             UriStem       = Get-W3CValue $f $v 'cs-uri-stem'
@@ -1523,6 +1587,7 @@ $script:LogPatterns = [ordered]@{
     'Web shell request'                  = @{ Sev = 'High';   Rx = "/($WebShellNames)\.aspx" }
     'AntSword shell request ant.aspx (single vendor)' = @{ Sev = 'Medium'; Rx = "/($ReportedShellNames)\.aspx" }
     'Public PoC marker in the URL'       = @{ Sev = 'High';   Rx = 'x-vultriggered|hackedhacked' }   # Arctic Wolf; the first write-up's marker
+    'PoC marker from a community pack'   = @{ Sev = 'Medium'; Rx = $CommunityMarkerRx }   # ubais7, Tenrion618
     'Exploit probe path (Arctic Wolf)'   = @{ Sev = 'Medium'; Rx = '/(nemesiis-probe\.aspx|NonexistantProbe\.aspx\.js|Probe\.ashx|iisstart\.htm\.js)' }
     'VB source in the URL'               = @{ Sev = 'High';   Rx = 'Shared(\+|%20|\s)Sub(\+|%20|\s)New|HttpContext\.Current|__ctrl\b|AppContextSwitches|_useLegacyPathHandling' }
     'VB conditional compile in the URL' = @{ Sev = 'Medium'; Rx = '(#|%23)(If|Const|End(\+|%20)?If|ExternalSource)(?![a-z])' }
@@ -1615,7 +1680,7 @@ function Invoke-IisLogScan {
             }
             # (c) attacker-IP / exploit-request summary (section 9)
             if (($ip -match "^$IpRegex$") -or ($raw -match $ExploitRx)) {
-                if (-not $stats.ContainsKey($ip)) { $stats[$ip] = [pscustomobject]@{ IP = $ip; Requests = 0; Bytes = 0; OK = 0; First = ''; Last = ''; Uris = @{} } }
+                if (-not $stats.ContainsKey($ip)) { $stats[$ip] = [pscustomobject]@{ IP = $ip; Requests = 0; Bytes = 0; OK = 0; First = ''; Last = ''; Uris = @{}; Via = @{} } }
                 $sx = $stats[$ip]; $sx.Requests++; $sx.Bytes += $bytes; if ($status -eq '200') { $sx.OK++ }
                 # earliest and latest by value: files are read in folder order, not in time order
                 if ($ts) {
@@ -1623,6 +1688,7 @@ function Invoke-IisLogScan {
                     if ([string]::CompareOrdinal($ts, $sx.Last) -gt 0) { $sx.Last = $ts }
                 }
                 if ($sx.Uris.Count -lt 5) { $sx.Uris[$stem] = $true }
+                if ($rec.ProxyIp) { $sx.Via[[string]$rec.ProxyIp] = $true }
                 $hitPat.Add('attacker-request'); $hitSev.Add('Medium')
             }
             # (d) behavioural rules: always evaluated. A rule that fires a lot (scanner noise) must not switch off the others.
@@ -1666,7 +1732,7 @@ function Invoke-IisLogScan {
         foreach ($h in $patHits[$name]) { Add-Finding "IIS log: $name" $LogPatterns[$name].Sev $h }
     }
     foreach ($s in $stats.Values | Sort-Object Bytes -Descending) {
-        Add-Finding 'Attacker-IP / exploit requests in IIS logs' 'Medium' ("{0}: {1} request(s), {2} with HTTP 200, {3:N0} bytes in responses, {4} -> {5}, URIs: {6}. A 200 shows a response was sent, not that code ran." -f $s.IP, $s.Requests, $s.OK, $s.Bytes, $s.First, $s.Last, ($s.Uris.Keys -join ' ')) -EvidenceType ExploitationAttempt -Extra @{ SourceIP = $s.IP }
+        Add-Finding 'Attacker-IP / exploit requests in IIS logs' 'Medium' (("{0}: {1} request(s), {2} with HTTP 200, {3:N0} bytes in responses, {4} -> {5}, URIs: {6}. A 200 shows a response was sent, not that code ran." -f $s.IP, $s.Requests, $s.OK, $s.Bytes, $s.First, $s.Last, ($s.Uris.Keys -join ' ')) + $(if ($s.Via.Count) { " Client address from X-Forwarded-For, through proxy $(@($s.Via.Keys) -join ', ')." })) -EvidenceType ExploitationAttempt -Extra @{ SourceIP = $s.IP }
     }
     if ($noBytes) { Add-Finding 'IIS logging' 'Info' 'sc-bytes is not logged on some sites, so response sizes are unknown. Enable "Bytes Sent (sc-bytes)" in IIS Logging fields.' }
     $script:SuspiciousRequests = $suspicious
@@ -1981,20 +2047,32 @@ try {
     }
 } catch {}
 # Defender detection history (idea from PR #4). Any detection since $Since on a web server deserves a look (Medium);
-# names Microsoft gave this campaign and IIS backdoors are labelled and rated by Get-DefenderNameRating (NEM-AV-001).
-# shortcut: the Defender event log (1116) is not read when the cmdlets fail (another antivirus, not elevated); add it if people ask.
+# Get-DefenderRating labels and rates the names Microsoft gave this campaign, IIS backdoors, and detections in the web
+# server itself (NEM-AV-001). When the cmdlets fail (another antivirus, not elevated), Defender's event log is read instead.
+$defLog = 'Microsoft-Windows-Windows Defender/Operational'
+$defSource = ''; $defRows = @()
 try {
     $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $Since })
     $threats = @(Get-MpThreat -ErrorAction SilentlyContinue)
-    foreach ($d in $detections) {
-        $threatName = ($threats | Where-Object ThreatID -eq $d.ThreatID | Select-Object -First 1).ThreatName
-        $r = Get-DefenderNameRating $threatName
-        $detail = "$($d.InitialDetectionTime): $threatName$(if ($r.Label) { " ($($r.Label))" }) (action succeeded: $($d.ActionSuccess)) $((@($d.Resources) | Select-Object -First 3) -join '; ')"
-        if ($r.Label) { Add-Finding 'Defender detection' $r.Sev $detail -Confidence Moderate -RuleId 'NEM-AV-001' }
-        else { Add-Finding 'Defender detection' $r.Sev $detail }
+    $defRows = @(foreach ($d in $detections) {
+            [pscustomobject]@{ Time = $d.InitialDetectionTime; Name = ($threats | Where-Object ThreatID -eq $d.ThreatID | Select-Object -First 1).ThreatName
+                Resources = @($d.Resources); Process = $(if ([string]$d.ProcessName -ne 'Unknown') { [string]$d.ProcessName } else { '' }); Acted = $d.ActionSuccess }
+        })
+    $defSource = 'cmdlets'
+} catch {
+    if ((Get-LogState $defLog @(1116, 1117)).State -in 'Successfully inspected', 'No relevant events') {
+        $defRows = @(ConvertFrom-DefenderEvents @(Get-Evt -LogName $defLog -Id 1116, 1117 | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Time = $_.TimeCreated; Data = (Get-EvtData $_) } }))
+        $defSource = 'event log'
     }
-    Add-Finding 'Defender detection' 'Info' "$($detections.Count) Defender detection(s) since $($Since.ToString('yyyy-MM-dd')). Defender keeps a limited history."
-} catch { Add-Finding 'Defender detection' 'Info' 'Defender detection history could not be read (not elevated, or another antivirus is in use).' }
+}
+foreach ($d in $defRows) {
+    $r = Get-DefenderRating $d.Name $d.Process $d.Resources
+    $detail = "$($d.Time): $($d.Name)$(if ($r.Label) { " ($($r.Label))" }) (action succeeded: $($d.Acted)) $((@($d.Resources) | Select-Object -First 3) -join '; ')$(if ($d.Process) { " process $($d.Process)" })"
+    if ($r.Label) { Add-Finding 'Defender detection' $r.Sev $detail -Confidence Moderate -RuleId 'NEM-AV-001' }
+    else { Add-Finding 'Defender detection' $r.Sev $detail }
+}
+if ($defSource) { Add-Finding 'Defender detection' 'Info' "$($defRows.Count) Defender detection(s) since $($Since.ToString('yyyy-MM-dd'))$(if ($defSource -eq 'event log') { ', read from the Defender event log (1116, 1117) because the Defender cmdlets could not be used' }). Defender keeps a limited history." }
+else { Add-Finding 'Defender detection' 'Info' 'Defender detection history could not be read (not elevated, or another antivirus is in use).' }
 # NEM-RANSOM-003 (360: Weaxor clears the event logs and tampers with protection). Only the event-log service's own events.
 $clears = foreach ($e in @(Get-Evt -LogName 'System' -Id 104) + @(Get-Evt -LogName 'Security' -Id 1102)) {
     if ($e.ProviderName -ne 'Microsoft-Windows-Eventlog') { continue }
@@ -2139,6 +2217,8 @@ if ($cfg) {
         $u = [string]$ap.processModel.userName
         if ($u) { Add-Finding 'App pool with a stored account' 'Info' "$($ap.name) runs as $u. IIS keeps this account's password (encrypted) in applicationHost.config: change it if this server shows a High finding." }
     }
+    $lsPools = @(Get-LocalSystemPools $cfg)
+    if ($lsPools.Count) { Add-Finding 'App pool runs as LocalSystem' 'Medium' "$($lsPools -join ', '): code run through the exploit in these pools has SYSTEM rights at once. Use ApplicationPoolIdentity unless the application needs more." -EvidenceType Exposure }
     if ((Get-Item -LiteralPath $ahc).LastWriteTime -ge $Since) { Add-Finding 'IIS config changed' 'Medium' "$ahc modified $((Get-Item -LiteralPath $ahc).LastWriteTime): review new modules, handlers and machineKey entries" }
     $mk = (Select-String -LiteralPath $ahc -Pattern 'machineKey' -SimpleMatch -ErrorAction SilentlyContinue | Measure-Object).Count
     if ($mk) { Add-Finding 'machineKey in applicationHost.config' 'Info' 'Explicit machine keys defined: rotate them if this server shows any High finding.' }
@@ -2513,7 +2593,11 @@ if (Test-Path $agk) {
 }
 
 # --- 9d. Signs that stolen keys are being USED (forged ViewState / auth cookies). One finding per source address.
+# NEM-VS-001: gadget types in the 1316 and 1309 events, collected in the two passes below (the first 20 are listed).
+$gadgetHits = New-Object System.Collections.Generic.List[object]; $gadgetCount = 0
 $vsFails = @(foreach ($e in Get-Evt -LogName 'Application' -Id 1316) {
+        $g = Get-GadgetName $e.Message
+        if ($g) { $gadgetCount++; if ($gadgetHits.Count -lt 20) { $gadgetHits.Add([pscustomobject]@{ Event = $e; Gadget = $g }) } }
         if ($e.Message -match 'ViewState|4009') {
             [pscustomobject]@{ Ip = $(if ($e.Message -match 'User host address:\s*(\S+)') { $Matches[1] } else { '?' }); Time = $e.TimeCreated }
         }
@@ -2527,13 +2611,23 @@ if ($vsRows.Count -gt 50) { Add-Finding 'ViewState verification failed (1316)' '
 
 # Application 1309 "Cannot use a leading .. to exit above the top directory": the exploit's traversal reached ASP.NET
 # (HoneyLabs, citing a public IOC set). Generic scanners can cause it too, so one summary; High when a listed IP sent it.
-$dotdot = @(Get-Evt -LogName 'Application' -Id 1309 | Where-Object { Test-LeadingDotDotError $_.Message } | Sort-Object TimeCreated)
+$dotdot = @(Get-Evt -LogName 'Application' -Id 1309 | ForEach-Object {
+        $g = Get-GadgetName $_.Message
+        if ($g) { $gadgetCount++; if ($gadgetHits.Count -lt 20) { $gadgetHits.Add([pscustomobject]@{ Event = $_; Gadget = $g }) } }
+        if (Test-LeadingDotDotError $_.Message) { $_ }
+    } | Sort-Object TimeCreated)
 if ($dotdot.Count) {
     $ips = @($dotdot | ForEach-Object { if ($_.Message -match 'User host address:\s*(\S+)') { $Matches[1] } } | Select-Object -Unique)
     $listed = @($ips | Where-Object { $_ -match "^$IpRegex$" })
     $sev = if ($listed.Count) { 'High' } else { 'Medium' }
     Add-Finding 'ASP.NET traversal error (1309)' $sev "$($dotdot.Count) event(s), $($dotdot[0].TimeCreated) to $($dotdot[-1].TimeCreated), from $(if ($ips.Count) { ($ips | Select-Object -First 10) -join ', ' } else { 'unknown' })" -EvidenceType ExploitationAttempt -Confidence $(if ($listed.Count) { 'Moderate' } else { 'Low' }) -RuleId $(if ($listed.Count) { 'NEM-NET-001' } else { '' })
 }
+
+foreach ($h in $gadgetHits) {
+    $ip = if ($h.Event.Message -match 'User host address:\s*(\S+)') { $Matches[1] } else { '' }
+    Add-Finding 'ViewState gadget in an ASP.NET event' 'High' "$($h.Event.TimeCreated) event $($h.Event.Id)$(if ($ip) { " from $ip" }) names $($h.Gadget), a ysoserial.net gadget type: ViewState that passed the machine-key check was deserialized, so the sender probably has this server's machine key. Rotate the keys." -EvidenceType PotentialExecutionArtifact -Confidence Moderate -RuleId 'NEM-VS-001' -Extra @{ SourceIP = $ip }
+}
+if ($gadgetCount -gt $gadgetHits.Count) { Add-Finding 'ViewState gadget in an ASP.NET event' 'Info' "$($gadgetCount - $gadgetHits.Count) more event(s) not listed" -RuleId 'NEM-VS-001' }
 
 # NEM-SQL-001: xp_cmdshell, OLE automation or CLR switched on (Application 15457, any SQL Server instance). The message
 # text is SQL Server's own; the event fields are added in case the message cannot be rendered.
@@ -2606,6 +2700,10 @@ $walked = 0
             }
             if ($f.Extension -eq '.vb' -and (Test-BreakoutSource $bytes)) { Add-Finding 'Exploit breakout in generated VB source' 'High' "$($f.FullName) ($($f.LastWriteTime)): carrier path, U+2028 line break, curly quote and repair statements" -EvidenceType PotentialExecutionArtifact -Confidence High -RuleId 'NEM-CACHE-001' }
             if (Test-PocBytes $bytes) { Add-Finding 'Exploit PoC code in Temporary ASP.NET Files' 'High' "$($f.FullName) ($($f.LastWriteTime))" }
+            else {
+                $cm = Test-CommunityMarkerBytes $bytes
+                if ($cm) { Add-Finding 'PoC marker from a community pack in Temporary ASP.NET Files' 'Medium' "$($f.FullName) ($($f.LastWriteTime)): $cm. Only public detection packs report this marker: check the file." -EvidenceType PotentialExecutionArtifact -Confidence Low }
+            }
             if (Test-IdentityShell $bytes) { Add-Finding 'Web shell reply fields (compiled)' 'High' "$($f.FullName) ($($f.LastWriteTime)). Contains x64proc= and x64os=, the reply of a web shell Hudson Rock found on Exchange and Citrix hosts." -EvidenceType PotentialExecutionArtifact -Confidence Moderate -RuleId 'NEM-SHELL-001' }
         } catch {}
     }
@@ -2673,8 +2771,9 @@ if ($OnlyIisLogs) {
     $s = Get-LogState 'Security' 4663
     if ($s.State -eq 'No relevant events') { $s = [pscustomobject]@{ State = 'Not configured'; Detail = 'no 4663 events: file and registry auditing (SACLs) is probably not set up, so the 4663 rules could not run' } }
     Set-Coverage 'File auditing (4663)' $s.State $s.Detail -Optional
-    try { [void](Get-MpThreatDetection -ErrorAction Stop); Set-Coverage 'Defender detection history' 'Successfully inspected' }
-    catch { Set-Coverage 'Defender detection history' 'Not available' 'Defender cmdlets unavailable (other AV, or not elevated)' -Optional }
+    if ($defSource -eq 'cmdlets') { Set-Coverage 'Defender detection history' 'Successfully inspected' }
+    elseif ($defSource) { Set-Coverage 'Defender detection history' 'Successfully inspected' 'Defender event log (1116, 1117): the Defender cmdlets could not be used' }
+    else { Set-Coverage 'Defender detection history' 'Not available' 'Defender cmdlets and event log unavailable (other AV, or not elevated)' -Optional }
     $aspDetail = if ($cacheFiles) { "$($aspTmp.Count) dir(s), $cacheFiles compiled page record(s) and assemblies" } elseif ($aspTmp.Count) { "$($aspTmp.Count) dir(s), cache empty: a cleared cache proves nothing" } else { 'no compile cache folder' }
     Set-Coverage 'Temporary ASP.NET Files' $(if ($cacheFiles) { 'Successfully inspected' } else { 'Not available' }) $aspDetail -Optional
     Set-Coverage 'IIS configuration' $(if ($cfg) { 'Successfully inspected' } elseif ($cfgError) { 'Read failed' } else { 'Not available' }) $(if ($cfgError) { "$ahc : $cfgError" } else { $ahc }) -Optional
