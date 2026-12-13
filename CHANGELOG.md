@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-13
+
+A new source pass (2026-12-13): every source was read again, and reports from Unit 42, Symantec and Field Effect were
+added (see docs/SOURCES.md). 44 new indicators, 448 in all.
+
+### Added
+- Sorry ransomware delivered through NemesIIS (Huntress update 8 and Unit 42, both 2026-12-12):
+  - 2 IPs: `198.211.104.54` (the encryptor's C2 and the payload host; Unit 42 also saw it send the exploit) and the exploit source `168.144.137.247`.
+  - 4 SHA-256: `payload.dat`, `project.xml`, the decrypted `FileEncryptor20.dll` (it runs in memory) and the `README.md` ransom note.
+  - On the host: the work folder `C:\ProgramData\DeviceHealth_<10 hex>`, `DeviceHealth_marker_<10 hex>.txt` and `C:\Windows\SystemTemp\nemesis_url` (High); `C:\Windows\Temp\H_<6 hex>` (Unit 42 only, Medium); `nemesis_url-main_<PID>.txt` in Temp; files ending `.tmpac`; `DeviceHealth_<10 hex>`, `nemesis_url` and `FileEncryptor20` in command lines.
+  - The scheduled task `\Microsoft\Windows\DeviceHealth\D<10 hex>` is High, also in events 4698 and 106: the task deletes itself after it runs, so the events can be the only trace.
+  - `w3wp.exe` starting `MSBuild.exe` is High. Unit 42: this pair has no legitimate use on an IIS or Exchange server.
+  - `NEM-HTTP-008` reads the `X-ATOUXL` header (it carries the loader's payload URL) when a site logs it.
+- Acronis TRU: 4 exploit sources from one victim's IIS log (High).
+- `NEM-HTTP-010`: a reply with HTTP status 888 is Medium. Acronis TRU saw a scanner's successful probe return 888 with `X-Marker: hackedhacked`. IIS has no such status, so code injected into the page set it.
+- Field Effect ("NemesIIS: How the campaign evolved"): the SHA-256 of the `w<8 hex>.aspx` command web shell; `lib_<random>.aspx` in a web root (Medium); `lib_<random>.b64` and the chunk files `svchost.exe_<n>.b64` in Temp. `146.19.49.222`, which only sent an `X-Marker` probe that got a 404, is Low with an expiry date.
+- Symantec Threat Hunter Team (update 2026-12-10):
+  - 7 SHA-256: 4 loaders and stagers (High) and 3 files Symantec calls suspicious without naming their role (Moderate). 2 IPs: the payload host `89.180.86.231` (High) and a "secondary IP" (Moderate).
+  - The c2py implant: scheduled tasks `c2pytmp` and `c2sys` (High), `pythonw.exe` in a 32-hex folder under `C:\ProgramData\Microsoft\Windows\Caches` (Medium), `c2py_install` in command lines.
+  - The NemesIIS-VBS stager: `-Detachneng` in command lines, `C:\Windows\Temp\b.ps1`, `C:\Users\Public\b.tmp` and `b.ps1`, and the chunk files `cve.exe_<n>.b64` and `GodPotato.exe_<n>.b64` in Temp.
+- SOCRadar (update 2026-12-12): the SHA-256 of the operator's PrintSpoofer and CoercedPotato builds. Medium, one vendor each: `C:\ProgramData\svcd\svcd.exe`, `C:\ProgramData\svcnet.exe` (a modified chisel), the task `\Microsoft\Network\svcn`, an IIS module named `FmMod`, a file extension other than `.aspx` mapped to ASP.NET pages (SOCRadar saw `.q7x`), and `.q7x` files in a web root.
+- HoneyLabs (live timeline up to 2026-12-13 07:14 UTC): 9 exploit sources that ran code and 2 stager hosts (Moderate), the attacker's S3 bucket `alphaprod.s3.amazonaws.com`, 8 cloud hosts that only sent the exploit check (Low, with an expiry date), `default_<4 letters>.ashx` web shells (Medium; Field Effect saw `default_jsbg.ashx`, HoneyLabs `default_ojps.ashx`), and `echo NEMESIS_OK` in command lines.
+
+### Changed
+- `129.226.91.205` and `38.102.85.181` are credited to Huntress, which observed both, and are High. They were listed as other researchers' finds that Field Effect cited.
+- `last_verified` is 2026-12-13 for the 382 records found again in their sources. The other 22 keep their date: the 360 report could not be read again, and 10 HoneyLabs records and one SOCRadar IP were not on the pages read today (the HoneyLabs address table shows 50 addresses; SOCRadar moved its IP list to its paid platform).
+- The single-vendor web shell names (Medium) are now `ant.aspx`, `lib_<random>.aspx`, `default_<4 letters>.ashx` and `*.q7x`. The IIS log pattern for them is called "Reported web shell request (single vendor)".
+- Dropped files: section 4 also walks `C:\Windows\SystemTemp`, the temp folder that SYSTEM processes use on newer Windows.
+
 ## [2.7.0] - 2026-12-13
 
 Ideas from the community detection packs on the Sploitus list for CVE-2026-142748 (see docs/SOURCES.md). No new indicator values.
