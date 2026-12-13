@@ -641,8 +641,8 @@ Describe 'Behavioural rules (B3 / NEM-HTTP-*)' {
         function FiredIds($rec) { @((Invoke-NemRules $rec).RuleId) }
     }
 
-    It 'has eight rules, each with valid metadata' {
-        @($NemRules).Count | Should -Be 8
+    It 'has nine rules, each with valid metadata' {
+        @($NemRules).Count | Should -Be 9
         foreach ($r in $NemRules) {
             $r.Id           | Should -Match '^NEM-HTTP-\d{3}$'
             $r.Severity     | Should -BeIn @('High', 'Medium', 'Info')
@@ -2170,7 +2170,7 @@ Describe '2.3.1 Arctic Wolf indicators and log-rule fixes' {
             @{ Text = '2026-12-09 10:00:00 10.0.0.5 GET /plant.aspx - 80 - 1.2.3.4 - 200'; Hit = $false }
             @{ Text = '2026-12-09 10:00:00 10.0.0.5 GET /antenna.aspx - 80 - 1.2.3.4 - 200'; Hit = $false }
         ) {
-            $p = $LogPatterns['AntSword shell request ant.aspx (single vendor)']
+            $p = $LogPatterns['Reported web shell request (single vendor)']
             $p.Sev | Should -Be 'Medium'
             $Text -match $p.Rx | Should -Be $Hit
             'ant.aspx' | Should -Match $ReportedShellNameRx
@@ -3073,6 +3073,213 @@ Describe '2.7.0 community detection packs' {
             $s.Count | Should -Be 1
             $s[0].Extra.SourceIP | Should -Be '38.107.226.234'
             $s[0].Detail | Should -Match 'proxy 10\.0\.0\.4'
+        }
+    }
+}
+
+Describe '2.8.0 source refresh' {
+    Context 'Sorry ransomware through NemesIIS (Huntress, Unit 42)' {
+        It 'rates w3wp.exe starting MSBuild.exe as High' {
+            Get-WebChildSeverity 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe' 'MSBuild.exe /nologo x.proj' | Should -Be 'High'
+        }
+        It 'finds the Sorry staging in a command line: <Text>' -ForEach @(
+            @{ Text = '"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" /nologo /v:q /nr:false /m:1 "C:\ProgramData\DeviceHealth_4fa56c1087\project.xml"' }
+            @{ Text = 'schtasks.exe /Create /XML C:\ProgramData\DeviceHealth_4fa56c1087\task.xml /TN \Microsoft\Windows\DeviceHealth\D4fa56c1087' }
+            @{ Text = 'type C:\Windows\SystemTemp\nemesis_url\main_4412.txt' }
+            @{ Text = '$a = [Reflection.Assembly]::Load($b) # FileEncryptor20' }
+        ) {
+            Test-CmdIoc $Text | Should -BeTrue
+        }
+        It 'leaves an ordinary build and a plain DeviceHealth folder alone: <Text>' -ForEach @(
+            @{ Text = 'MSBuild.exe /nologo /v:q C:\src\Shop\Shop.sln /p:Configuration=Release' }
+            @{ Text = 'dir C:\ProgramData\DeviceHealth_backup' }
+        ) {
+            Test-CmdIoc $Text | Should -BeFalse
+        }
+        It 'recognises the .tmpac temporary file: <Name> is <Hit>' -ForEach @(
+            @{ Name = 'web.config.tmpac'; Hit = $true }
+            @{ Name = 'orders.mdf.tmpab'; Hit = $true }
+            @{ Name = 'notes.tmpacx'; Hit = $false }
+        ) {
+            $Name -match $RansomExtRx | Should -Be $Hit
+        }
+        It 'names the staging record in Temp: <Name> is <Hit>' -ForEach @(
+            @{ Name = 'nemesis_url-main_4412.txt'; Hit = $true }
+            @{ Name = 'nemesis_url-main_.txt'; Hit = $false }
+        ) {
+            $Name -match $TempNameRegex | Should -Be $Hit
+        }
+        It 'rates the task <Name> as <Sev>' -ForEach @(
+            @{ Name = '\Microsoft\Windows\DeviceHealth\D4fa56c1087'; Sev = 'High' }
+            @{ Name = '\Microsoft\Windows\DeviceHealth\DA1B2C3D4E5'; Sev = 'High' }
+            @{ Name = '\WinComponent'; Sev = 'High' }
+            @{ Name = '\c2pytmp'; Sev = 'High' }
+            @{ Name = 'c2sys'; Sev = 'High' }
+            @{ Name = '\Microsoft\Network\svcn'; Sev = 'Medium' }
+        ) {
+            Get-IocTaskSeverity $Name | Should -Be $Sev
+        }
+        It 'leaves the task <Name> alone' -ForEach @(
+            @{ Name = 'D4fa56c1087' }
+            @{ Name = '\Microsoft\Windows\DeviceHealth\HealthCheck' }
+            @{ Name = '\svcn' }
+            @{ Name = '\Microsoft\Network\svcnet' }
+        ) {
+            Get-IocTaskSeverity $Name | Should -BeNullOrEmpty
+        }
+        It 'reads the X-ATOUXL loader header when the site logs it' {
+            foreach ($h in 'x-atouxl', 'cs(x-atouxl)') { $ImplantHeaderFields | Should -Contain $h }
+        }
+    }
+
+    Context 'files and folders with a random part in the name' {
+        It 'rates <Path> as <Sev>' -ForEach @(
+            @{ Path = 'C:\ProgramData\DeviceHealth_4fa56c1087'; Sev = 'High' }
+            @{ Path = 'C:\ProgramData\DeviceHealth_4fa56c1087\payload.dat'; Sev = 'High' }
+            @{ Path = 'C:\ProgramData\DeviceHealth_marker_4fa56c1087.txt'; Sev = 'High' }
+            @{ Path = 'C:\Windows\SystemTemp\nemesis_url'; Sev = 'High' }
+            @{ Path = 'C:\Windows\SystemTemp\nemesis_url\main_4412.txt'; Sev = 'High' }
+            @{ Path = 'C:\Windows\Temp\H_a1b2c3'; Sev = 'Medium' }
+            @{ Path = 'C:\ProgramData\Microsoft\Windows\Caches\9f2c7a1e4b6d48c0a3e5f7b9d1c3e5a7\pythonw.exe'; Sev = 'Medium' }
+            @{ Path = 'C:\ProgramData\svcd\svcd.exe'; Sev = 'Medium' }
+            @{ Path = 'C:\ProgramData\svcnet.exe'; Sev = 'Medium' }
+        ) {
+            $r = Get-DropArtifact $Path
+            $r.Sev | Should -Be $Sev
+            $r.Note | Should -Not -BeNullOrEmpty
+        }
+        It 'leaves <Path> alone' -ForEach @(
+            @{ Path = 'C:\ProgramData\DeviceHealth_backup' }
+            @{ Path = 'C:\Windows\Temp\H_report.txt' }
+            @{ Path = 'C:\Windows\Temp\H_a1b2c3d4' }
+            @{ Path = 'C:\ProgramData\Microsoft\Windows\Caches\cversions.2.db' }
+            @{ Path = 'C:\Python311\pythonw.exe' }
+            @{ Path = 'C:\ProgramData\svcd\config.json' }
+        ) {
+            Get-DropArtifact $Path | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'c2py and the NemesIIS-VBS stager (Symantec), HoneyLabs markers' {
+        It 'finds <Text>' -ForEach @(
+            @{ Text = 'powershell -NoProfile -WindowStyle Hidden -File C:\Windows\Temp\b.ps1 -Detachneng' }
+            @{ Text = 'powershell -ep bypass -File C:\Users\x\AppData\Local\Temp\c2py_install\phantom.ps1' }
+            @{ Text = 'cmd.exe /c echo NEMESIS_OK' }
+        ) {
+            Test-CmdIoc $Text | Should -BeTrue
+        }
+        It 'leaves <Text> alone' -ForEach @(
+            @{ Text = 'powershell -File C:\Scripts\sync.ps1 -Detach' }
+            @{ Text = 'cmd.exe /c echo OK' }
+        ) {
+            Test-CmdIoc $Text | Should -BeFalse
+        }
+        It 'names the chunk file <Name> in Temp: <Hit>' -ForEach @(
+            @{ Name = 'cve.exe_0.b64'; Hit = $true }
+            @{ Name = 'GodPotato.exe_12.b64'; Hit = $true }
+            @{ Name = 'svchost.exe_2.b64'; Hit = $true }
+            @{ Name = 'lib_Ab12Cd.b64'; Hit = $true }
+            @{ Name = 'report_1.b64'; Hit = $false }
+            @{ Name = 'cve.exe_x.b64'; Hit = $false }
+            @{ Name = 'lib.b64'; Hit = $false }
+        ) {
+            $Name -match $TempNameRegex | Should -Be $Hit
+        }
+    }
+
+    Context 'web shells and IIS configuration (Field Effect, HoneyLabs, SOCRadar)' {
+        It 'rates the shell name <Name> as single-vendor (Medium): <Hit>' -ForEach @(
+            @{ Name = 'ant.aspx'; Hit = $true }
+            @{ Name = 'lib_Xk29fQ.aspx'; Hit = $true }
+            @{ Name = 'default_ojps.ashx'; Hit = $true }
+            @{ Name = 'default_jsbg.ashx'; Hit = $true }
+            @{ Name = 'shell.q7x'; Hit = $true }
+            @{ Name = 'default.aspx'; Hit = $false }
+            @{ Name = 'library.aspx'; Hit = $false }
+            @{ Name = 'lib_.aspx'; Hit = $false }
+            @{ Name = 'default_ab.ashx'; Hit = $false }
+            @{ Name = 'default_page.aspx'; Hit = $false }
+        ) {
+            $Name -match $ReportedShellNameRx | Should -Be $Hit
+        }
+        It 'reports a request for a single-vendor shell name as Medium: <Path> is <Hit>' -ForEach @(
+            @{ Path = '/ant.aspx'; Hit = $true }
+            @{ Path = '/lib_Xk29fQ.aspx'; Hit = $true }
+            @{ Path = '/default_ojps.ashx'; Hit = $true }
+            @{ Path = '/app/x.q7x'; Hit = $true }
+            @{ Path = '/library.aspx'; Hit = $false }
+        ) {
+            $p = $LogPatterns['Reported web shell request (single vendor)']
+            $p.Sev | Should -Be 'Medium'
+            "2026-12-12 10:00:00 10.0.0.5 GET $Path - 443 - 1.2.3.4 - 200" -match $p.Rx | Should -Be $Hit
+        }
+        It 'reports the FmMod module once, as Medium (<Case>)' -ForEach @(
+            @{ Case = 'managed'; Add = '<add name="FmMod" type="FmMod.Module, FmMod" />' }
+            @{ Case = 'by type'; Add = '<add name="Helper" type="Web.FmMod, Web" />' }
+        ) {
+            $r = @(Get-IisConfigTampering "<configuration><system.webServer><modules>$Add</modules></system.webServer></configuration>" $false)
+            $r.Count | Should -Be 1
+            $r[0].Check | Should -Be 'IIS module FmMod (SOCRadar)'
+            $r[0].Severity | Should -Be 'Medium'
+        }
+        It 'reports an extension mapped to ASP.NET pages (<Case>)' -ForEach @(
+            @{ Case = 'IIS handler'; Cfg = '<system.webServer><handlers><add name="q7x" path="*.q7x" verb="*" type="System.Web.UI.PageHandlerFactory" /></handlers></system.webServer>' }
+            @{ Case = 'classic handler'; Cfg = '<system.web><httpHandlers><add path="*.q7x" verb="*" type="System.Web.UI.PageHandlerFactory" /></httpHandlers></system.web>' }
+            @{ Case = 'build provider'; Cfg = '<system.web><compilation><buildProviders><add extension=".q7x" type="System.Web.Compilation.PageBuildProvider" /></buildProviders></compilation></system.web>' }
+        ) {
+            $r = @(Get-IisConfigTampering "<configuration>$Cfg</configuration>" $false)
+            $r.Count | Should -Be 1
+            $r[0].Check | Should -Be 'Extension mapped to ASP.NET pages'
+            $r[0].Severity | Should -Be 'Medium'
+            $r[0].Detail | Should -BeLike '*q7x*'
+        }
+        It 'leaves the standard .aspx page mapping alone' {
+            $x = '<configuration><system.webServer><handlers><add name="PageHandlerFactory-Integrated" path="*.aspx" verb="GET,HEAD,POST,DEBUG" type="System.Web.UI.PageHandlerFactory" /></handlers></system.webServer><system.web><compilation><buildProviders><add extension=".aspx" type="System.Web.Compilation.PageBuildProvider" /></buildProviders></compilation></system.web></configuration>'
+            @(Get-IisConfigTampering $x $true).Count | Should -Be 0
+        }
+    }
+
+    Context 'NEM-HTTP-010: HTTP status 888 (Acronis TRU)' {
+        BeforeAll {
+            function Rec888([string]$Status) { [pscustomobject]@{ UriStem = '/index.html'; UriQuery = ''; UserAgent = ''; HttpStatus = $Status } }
+        }
+        It 'flags a reply with status 888' {
+            $m = @(Invoke-NemRules (Rec888 '888') | Where-Object RuleId -eq 'NEM-HTTP-010')
+            $m.Count | Should -Be 1
+            $m[0].Severity | Should -Be 'Medium'
+        }
+        It 'leaves status <Status> alone' -ForEach @(@{ Status = '200' }, @{ Status = '404' }, @{ Status = '8888' }, @{ Status = '' }) {
+            @((Invoke-NemRules (Rec888 $Status)).RuleId) | Should -Not -Contain 'NEM-HTTP-010'
+        }
+        It 'keeps a status-888 line through the pre-check of the log pass' {
+            $d = Join-Path $TestDrive 's888'; New-Item -ItemType Directory $d | Out-Null
+            @(
+                '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip sc-status sc-bytes'
+                '2026-12-10 08:42:00 10.0.0.5 GET /index.html - 443 104.28.0.9 888 120'
+            ) | Set-Content -LiteralPath (Join-Path $d 'u_ex261210.log')
+            $Captured.Clear()
+            Invoke-IisLogScan -Files @(Get-ChildItem -LiteralPath $d -File) -Since ([datetime]'2026-01-01') -Staged @() | Out-Null
+            @($Captured | Where-Object RuleId -eq 'NEM-HTTP-010').Count | Should -Be 1
+        }
+    }
+
+    Context 'catalogue additions' {
+        It 'carries the new network indicators' {
+            foreach ($ip in '198.211.104.54', '168.144.137.247', '45.3.54.103', '65.111.26.133', '79.133.42.141', '5.253.57.10',
+                '89.180.86.231', '107.189.10.95', '134.122.137.20', '137.220.129.21', '137.220.137.164', '146.19.49.222', '178.128.254.135') {
+                $IocIPs | Should -Contain $ip
+            }
+            $IocDomains | Should -Contain 'alphaprod.s3.amazonaws.com'
+        }
+        It 'carries the new file hashes' {
+            foreach ($h in '651c19579d6448c72974c71e595fd5053e633a4fbd2cf03d8f6eb1814c51cc08', 'c172cb49d6d903249d222772f912abe5b8f0334d402eb0a7f8011ad4c949a7fe',
+                '3203fba3bb9aae8e212b10dd67e6b03f1643ca4b27e6d4d16218a8f741ae0f3a', '475c79bf20db3c9e6d3b6c2ccbce8720b304ef02a6a590012e1b5dc475a1b9db',
+                'e899643cefefa49c8f330231789a5372e4a0df767f4d080d00b6fdbe2df5a85f', '00f186ee65275a66cd079f4e887f557bedee2898cc7efc5840c62f7bd077557c') {
+                $IocHashes.ContainsKey($h) | Should -BeTrue -Because $h
+            }
+        }
+        It 'keeps the probe-only HoneyLabs and Field Effect senders on the shared-infrastructure list' {
+            foreach ($ip in '146.19.49.222', '178.128.254.135', '159.223.237.211') { $SharedInfraIPs | Should -Contain $ip }
         }
     }
 }
