@@ -107,6 +107,35 @@ gh attestation verify .\Valystrum-NemesIIS-Hunt.ps1 --repo valystrum/Valystrum-N
 Online verification checks more: with `--bundle`, `gh` cannot tell whether the repository has since been renamed or its
 name taken over. The hashes and attestations are for the release file; a copy from a git checkout can differ in line endings.
 
+## Why security tools may flag this script
+
+To recognise an attack, the script carries the attacker's own strings as search patterns: pieces of the NemesIIS exploit,
+web shell names, and commands that switch off protection, clear event logs or dump credentials. Antivirus and EDR
+products can flag it in three ways:
+
+- **Hash match.** Feeds that collect exploit code for a CVE can list a file that only contains such patterns. The alert
+  then names the SHA-256 of `Valystrum-NemesIIS-Hunt.ps1` as its triggering indicator, with a label such as "Defense
+  Evasion" or "exploit kit" that comes from the list entry, not from anything the script did. This has happened to a
+  release file.
+- **Script text.** PowerShell passes each script to the antivirus before running it (AMSI), and the antivirus can match
+  the attacker strings.
+- **Behaviour.** Started from 32-bit PowerShell, the script runs again in 64-bit PowerShell with an encoded command
+  (`-EncodedCommand`). Run it in 64-bit PowerShell and this step does not happen (in Intune: "Run script in 64-bit
+  PowerShell host" set to Yes).
+
+What to do:
+
+1. Check that the file is a release: its SHA-256 must match `SHA256SUMS` and `gh attestation verify` must pass (see
+   [Download and verify](#download-and-verify)). Do not allow a copy that fails either check.
+2. Find out where the detection comes from. A custom indicator in your own console shows who added it: remove it or set
+   it to allow. A listing from the vendor's own intelligence needs a false-positive report to that vendor, through your
+   console or support portal.
+3. Allow the file by its SHA-256, not by path or folder. Each release has its own hash.
+4. [Open an issue](../../issues) with the product and the detection name, so others can find it.
+
+The script does not hide or encode its patterns to get past antivirus: that would make it harder to review, and code
+that hides from security tools is what it hunts for.
+
 ## Usage
 
 ```powershell
