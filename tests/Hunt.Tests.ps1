@@ -2753,8 +2753,7 @@ Describe '2.5.0 fleet output and run control' {
             $body = $Ast250.ParamBlock.Extent.Text + "`n" + '[pscustomobject]@{ SinceTicks = $Since.Ticks; SinceKind = [string]$Since.Kind; LogPath = @($LogPath); Json = [bool]$Json; ExcludeRule = @($ExcludeRule); MaxMinutes = $MaxMinutes; OutDir = $OutDir; Cwd = (Get-Location).Path } | ConvertTo-Json -Compress' + "`nif (`$ExitCode) { exit 7 }`n"
             [IO.File]::WriteAllText($stub, $body)
             $b = [ordered]@{ Since = [datetime]'2026-12-01T10:00:00'; LogPath = @('C:\l 1', "C:\l'2"); Json = [switch]$true; ExcludeRule = @('NEM-HTTP-005'); MaxMinutes = 8; OutDir = "C:\out 'x'"; ExitCode = [switch]$true }
-            $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-RelaunchCommand $stub $dir $b)))
-            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc
+            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command (Get-RelaunchCommand $stub $dir $b)
             $LASTEXITCODE | Should -Be 7
             $o = ($out | Select-Object -Last 1) | ConvertFrom-Json
             $o.SinceTicks | Should -Be ([datetime]'2026-12-01T10:00:00').Ticks
@@ -2765,6 +2764,18 @@ Describe '2.5.0 fleet output and run control' {
             $o.MaxMinutes | Should -Be 8
             $o.OutDir | Should -Be "C:\out 'x'"
             $o.Cwd | Should -Be $dir
+        }
+        It 'starts 64-bit PowerShell with the command as readable text, not encoded' {
+            $call = $script:Ast250.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.CommandElements[0].Extent.Text -eq '$ps64' }, $true)
+            $call | Should -Not -BeNullOrEmpty
+            $names = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object ParameterName)
+            $names | Should -Contain 'Command'
+            $names | Should -Not -Contain 'EncodedCommand'
+        }
+        It 'gives no command when a value holds a double quote or the command line would be too long' {
+            # Windows PowerShell does not escape a double quote inside a native argument, and 32767 is the command-line limit.
+            Get-RelaunchCommand 'C:\s.ps1' 'C:\' @{ ExcludeRule = @('NEM-"x') } | Should -BeNullOrEmpty
+            Get-RelaunchCommand 'C:\s.ps1' 'C:\' @{ LogPath = @('C:\' + ('a' * 30000)) } | Should -BeNullOrEmpty
         }
     }
 

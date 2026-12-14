@@ -119,9 +119,9 @@ products can flag it in three ways:
   release file.
 - **Script text.** PowerShell passes each script to the antivirus before running it (AMSI), and the antivirus can match
   the attacker strings.
-- **Behaviour.** Started from 32-bit PowerShell, the script runs again in 64-bit PowerShell with an encoded command
-  (`-EncodedCommand`). Run it in 64-bit PowerShell and this step does not happen (in Intune: "Run script in 64-bit
-  PowerShell host" set to Yes).
+- **Behaviour.** Started from 32-bit PowerShell, the script runs again in 64-bit PowerShell. Up to 2.9.0 it passed
+  that command encoded (`-EncodedCommand`), which behaviour rules flag; from 2.9.1 on it passes readable text. Run it in
+  64-bit PowerShell and this step does not happen (in Intune: "Run script in 64-bit PowerShell host" set to Yes).
 
 What to do:
 
@@ -285,7 +285,8 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - **64-bit.** Intune runs platform scripts in 32-bit PowerShell unless "Run script in 64-bit PowerShell host" is set to
   Yes. 32-bit PowerShell on 64-bit Windows sees a redirected System32 and registry, so the script starts the same hunt
   again in 64-bit PowerShell, with the same parameters and working folder, and passes its exit code on. If it cannot (for
-  example when it was not started from a file), it runs on with a warning and a coverage gap.
+  example when it was not started from a file, or a parameter value holds a double quote), it runs on with a warning and
+  a coverage gap.
 - **Time limits.** Defender Live Response stops a script after 10 minutes through the API (30 minutes for `run` in the
   portal), Velociraptor after 600 seconds by default, Intune platform scripts after 30 minutes and ConfigMgr Run Scripts
   after one hour. With `-MaxMinutes` the script skips the steps it has no
