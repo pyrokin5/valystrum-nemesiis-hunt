@@ -351,6 +351,10 @@ Scanner IPs on shared cloud and mobile ranges are Low confidence and expire; blo
 - The indicators from the 360 report (Weaxor and Sorry ransomware cases) are third-party and were not independently
   verified. Its three scanner IPs on cloud and mobile ranges are Low confidence with an expiry date and report Medium / Low
   on their own. 360 saw mostly HTTP 500 responses on a compromised host: a 500 does not mean an attempt failed.
+- The two hosts from a community post on Reddit's r/threatintel (2026-12-14) are cited by public urlscan.io scans that show
+  them serving the files the post names; the post itself was not independently verified, and its file names (`recon.ps1`,
+  `l4.status`, `miner.log`, `defauIt.aspx` and others) report Medium. The `Chrome-2.exe` hash comes from a security
+  researcher's abuse report that does not mention NemesIIS; HoneyLabs saw NemesIIS attackers fetch the same file.
 - The HoneyLabs indicators come from its own honeypots. 68 of its 96 addresses only sent exploit or marker checks, mostly
   from DigitalOcean and Google Cloud: they are Low confidence with an expiry date and report Medium / Low on their own.
 - Fixed builds and KBs come from Microsoft's MSRC update guide. Windows Server 2012 / 2012 R2 have

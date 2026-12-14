@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-14
+
+Indicators from a post on Reddit's r/threatintel about one affected organisation. The post is not independently
+verified, so its two new hosts are cited by the public urlscan.io scans that show them serving the files it names (see
+docs/SOURCES.md). Most of the post was already covered: its IPs, `proxy2.plexmex1bcd.tech` and the `alphaprod` S3 bucket
+were listed from Huntress, N-able and HoneyLabs (which also saw the post's port 6477 on 77.239.124.139), and
+`w6a0f1658.aspx` matches the `w<8 hex>.aspx` web shell name. 3 new indicators, 528 in all. Left out: five Cloudflare and
+AWS addresses in the post (shared hosting), the random names PowerShell leaves when it compiles C# (`t2fx0gtl.*`), the
+generic `m.cs`, `n.txt`, `o7eae` and `key.aspx`, and a SHA-256 for `Chrome-2.exe` given in a reply, which no public
+source has.
+
+### Added
+- `kargotakibi.org`, which served the `defauIt.aspx` web shell as `keyy.txt`, and `59281edf.gosite-exo-hu.pages.dev`,
+  which served the `l4.ps1` miner loader (Moderate; by its exact name, `pages.dev` itself is not listed).
+- The SHA-256 of `Chrome-2.exe` from the `alphaprod` S3 bucket (Moderate), from a security researcher's abuse report to
+  MoneroOcean. HoneyLabs saw NemesIIS attackers fetch that file.
+- `Chrome-<n>.exe` in Temp folders (High): the miner loader name that Bitdefender (`Chrome-111.exe`) and HoneyLabs
+  (`Chrome-2.exe`) reported.
+- `APP_POOL_CONFIG` together with `physicalPath` in command and script text: a web shell dropper looking for the web root,
+  the PowerShell form of the `findstr physicalPath` search that is already matched.
+- Medium, one source: `recon.ps1`, `recon.ps1.b64`, `l4.status`, `l4.lock`, `miner.version` and `miner.log` in Temp
+  folders, and "Lookalike page name" for a page in a web root named `default.aspx` with a capital I in place of the l
+  (`defauIt.aspx`), whatever its age.
+
 ## [2.9.1] - 2026-12-14
 
 A user reported that an EDR product blocked the 2.9.0 release file as "Defense Evasion". The alert matched the file's

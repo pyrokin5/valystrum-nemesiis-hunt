@@ -8470,5 +8470,53 @@
     "review_status": "Current",
     "description": "Telemetry, task and payload service of a Notepad++ plugin agent (Divert)",
     "rule_id": "NEM-NET-001"
+  },
+  {
+    "id": "IOC-0526",
+    "value": "kargotakibi.org",
+    "type": "domain",
+    "cve": "CVE-2026-142748",
+    "category": "c2_domain",
+    "source_url": "https://urlscan.io/result/01a270ba-d768-72e9-9e18-8c7a762515d6/",
+    "source_name": "urlscan.io",
+    "first_seen": "2026-12-13",
+    "last_verified": "2026-12-14",
+    "confidence": "Moderate",
+    "attribution": "unattributed",
+    "review_status": "Current",
+    "description": "Served keyy.txt (urlscan.io scan, 2026-12-13), the web shell a dropper saves as defauIt.aspx (Reddit r/threatintel post)",
+    "rule_id": "NEM-NET-001"
+  },
+  {
+    "id": "IOC-0527",
+    "value": "59281edf.gosite-exo-hu.pages.dev",
+    "type": "domain",
+    "cve": "CVE-2026-142748",
+    "category": "c2_domain",
+    "source_url": "https://urlscan.io/result/01a27486-2811-760c-8b33-8c69964ea10b/",
+    "source_name": "urlscan.io",
+    "first_seen": "2026-12-14",
+    "last_verified": "2026-12-14",
+    "confidence": "Moderate",
+    "attribution": "unattributed",
+    "review_status": "Current",
+    "description": "Served l4.ps1 (urlscan.io scan, 2026-12-14), a miner loader run in memory (Reddit r/threatintel post); exact name on Cloudflare Pages",
+    "rule_id": "NEM-NET-001"
+  },
+  {
+    "id": "IOC-0528",
+    "value": "ecd9d40e1e5c688c10058c0ca0a08cf1e6678084813683032d29e869341c2f51",
+    "type": "sha256",
+    "cve": "CVE-2026-142748",
+    "category": "malware_hash",
+    "source_url": "https://github.com/MoneroOcean/xmrig_setup/issues/45",
+    "source_name": "MoneroOcean issue 45",
+    "first_seen": "2026-12-12",
+    "last_verified": "2026-12-14",
+    "confidence": "Moderate",
+    "attribution": "unattributed",
+    "review_status": "Current",
+    "description": "Chrome-2.exe - Monero mining worm from the alphaprod S3 bucket (security researcher report)",
+    "rule_id": "NEM-HASH-001"
   }
 ]

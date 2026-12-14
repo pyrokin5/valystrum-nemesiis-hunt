@@ -66,7 +66,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.9.1
+    Version:   2.9.2
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -99,7 +99,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.9.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.9.2'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -141,7 +141,7 @@ if (-not [Environment]::Is64BitProcess -and [Environment]::Is64BitOperatingSyste
 # ----------------------------------------------------------------- IoCs (refanged)
 # Newest last_verified date in data/indicators.json: the indicator lists below were last checked then (report column CatalogueAsOf).
 # BEGIN GENERATED IOC AsOf (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
-$CatalogueAsOf = '2026-12-13'
+$CatalogueAsOf = '2026-12-14'
 # END GENERATED IOC AsOf
 # BEGIN GENERATED IOC IPs (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
 $IocIPs = @(
@@ -270,7 +270,10 @@ $IocDomains = @(
     '28ky.co','recorde.nameresolve.online','ssl.aaaaaaaa.cyou',
     # HarfangLab (first-hand, 2026-12-11): the cve.exe implant's C2 and a mining pool on sslip.io (exact name). Divert
     # (2026-12-11): the Notepad++ plugin agent's service
-    'www.ll0c.top','c05.143-246-58-21.sslip.io','authshieldmax.com'
+    'www.ll0c.top','c05.143-246-58-21.sslip.io','authshieldmax.com',
+    # urlscan.io (scans of 2026-12-13/14) of two hosts named in a community post on r/threatintel: the host of keyy.txt,
+    # saved as the defauIt.aspx web shell, and the Cloudflare Pages host of l4.ps1 (exact name; pages.dev itself never)
+    'kargotakibi.org','59281edf.gosite-exo-hu.pages.dev'
 )
 # END GENERATED IOC Domains
 # BEGIN GENERATED IOC Hashes (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
@@ -432,6 +435,8 @@ $IocHashes = @{
     # Divert (2026-12-11): the operator's ransomware and miner, from its exposed controller
     'fdc48c1d1af08eda61ea3a34151c16d6d15772ea56dbea88567f6201454ec2ad' = 'r.ps1 - NMS1 ransomware that encrypts files to .nmss (Divert)'
     '9a61586b5abb725285689e01c9b068ac8299510fd6cb3307f2634d89ba8cc08e' = 'mine.cmd - miner bootstrap of the same operator (Divert)'
+    # MoneroOcean issue 45 (a security researcher's honeypot, 2026-12-12): the file HoneyLabs saw NemesIIS attackers fetch
+    'ecd9d40e1e5c688c10058c0ca0a08cf1e6678084813683032d29e869341c2f51' = 'Chrome-2.exe - Monero mining worm from the alphaprod S3 bucket (security researcher report)'
 }
 # END GENERATED IOC Hashes
 # December 8, 2026 .NET Framework fixes, from Microsoft's MSRC update guide (CVE-2026-142748, revision 2.1).
@@ -973,7 +978,10 @@ $CmdRegex = @(
     '\bR:socks',
     # HarfangLab: output delimiters, the credscan<n>.ps1 credential stealer and dllhostx.exe (the cve.exe implant). Divert:
     # the miner copies started by the XMRIGM task
-    '==SITES==', '##SYSINFO##', 'credscan\d+\.ps1', 'dllhostx\.exe', 'svcst2\.exe', 'lsass3\.exe', 'winlg5\.exe'
+    '==SITES==', '##SYSINFO##', 'credscan\d+\.ps1', 'dllhostx\.exe', 'svcst2\.exe', 'lsass3\.exe', 'winlg5\.exe',
+    # A community post on r/threatintel: a web shell dropper reads the app pool config for physicalPath to find the web
+    # root, the PowerShell form of the findstr search above
+    'APP_POOL_CONFIG.{0,400}physicalPath'
 ) -join '|'
 # Machine-key theft (Field Effect, Rapid7, Huntress): file search, registry, appcmd / aspnet_regiis, in-process reflection,
 # WebConfigurationManager.GetSection("system.web/machineKey") (Huntress)
@@ -1130,14 +1138,17 @@ function Test-SqlRiskyOption([string]$Text) {
 # tdup_trace.log and .X<6 hex>-u: the TdAgent backdoor (Arctic Wolf). nemesis_url-main_<PID>.txt: the Sorry loader's staging
 # record (Huntress). <name>.exe_<n>.b64: a payload sent in Base64 chunks (Symantec: cve.exe, GodPotato.exe; Field Effect:
 # svchost.exe). lib_<random>.b64: the second Field Effect web-shell drop. nms<digits or hex>.txt: command output
-# (HoneyLabs, HarfangLab).
-$TempNameRegex = '^(o_[A-Za-z0-9]{6}\.txt|KB\d+\.tmp|s\.b64|p\.ps1|svc\.exe|svchost\.exe|gp\.exe|iis2\.exe|nm-helper\.exe|winsvc\.exe|cve\.exe|nw\.exe|install\.ps1|zz_probe\.txt|nmx_[0-9a-fA-F]{8}\.txt|nem_[0-9a-fA-F]{8}\.txt|n[0-9a-fA-F]{12}\.txt|nem_probe\.txt|nn\.txt|nms[0-9a-fA-F]{4,}\.txt|client_console\.exe|PotatoRun\.exe(\.b64)?|WebGrease\.Ext\.dll|hdbnljaf.*|o|e|WINMM\.dll|zoom\.exe|config_oegzvp\.tmp|avkiller.*\.zip|a\.zip|b\.bat|b\.dat|netsrv\.exe|netsvc\.exe|m15\.dll|install-1\.bat|nemesis_part_\d+\.txt|nemesis_collect\.ps1|ps_7194d050\.dat|nwt\.exe|tdup_trace\.log|\.X[0-9a-fA-F]{6}-u|nemesis_url-main_\d+\.txt|(cve|GodPotato|svchost)\.exe_\d+\.b64|lib_[A-Za-z0-9]+\.b64)$'
+# (HoneyLabs, HarfangLab). Chrome-<n>.exe: a miner loader (Bitdefender: Chrome-111.exe; HoneyLabs: Chrome-2.exe in the
+# attacker's S3 bucket).
+$TempNameRegex = '^(o_[A-Za-z0-9]{6}\.txt|KB\d+\.tmp|s\.b64|p\.ps1|svc\.exe|svchost\.exe|gp\.exe|iis2\.exe|nm-helper\.exe|winsvc\.exe|cve\.exe|nw\.exe|install\.ps1|zz_probe\.txt|nmx_[0-9a-fA-F]{8}\.txt|nem_[0-9a-fA-F]{8}\.txt|n[0-9a-fA-F]{12}\.txt|nem_probe\.txt|nn\.txt|nms[0-9a-fA-F]{4,}\.txt|client_console\.exe|Chrome-\d+\.exe|PotatoRun\.exe(\.b64)?|WebGrease\.Ext\.dll|hdbnljaf.*|o|e|WINMM\.dll|zoom\.exe|config_oegzvp\.tmp|avkiller.*\.zip|a\.zip|b\.bat|b\.dat|netsrv\.exe|netsvc\.exe|m15\.dll|install-1\.bat|nemesis_part_\d+\.txt|nemesis_collect\.ps1|ps_7194d050\.dat|nwt\.exe|tdup_trace\.log|\.X[0-9a-fA-F]{6}-u|nemesis_url-main_\d+\.txt|(cve|GodPotato|svchost)\.exe_\d+\.b64|lib_[A-Za-z0-9]+\.b64)$'
 # HarfangLab, HoneyLabs: command output written to the web root as nms<digits or hex>.txt, so it can be downloaded.
 $WebOutputNameRx = '^nms[0-9a-f]{4,}\.txt$'
-# Temp file names that one vendor reported and that are short or plain, so Medium: SOCRadar's global campaign (cs_sync.exe
-# is a chisel client; zcs.exe, recon2.bat, deliver.out, srv.bin, zcj_sam.hiv and zcj_sys.hiv are staging and hive copies)
-# and the pentest crew Lupovis described (ps64.exe PrintSpoofer, also SOCRadar; up2.ps1, cred1-6.ps1, collect2.ps1).
-$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1)$'
+# Temp file names that one source reported and that are short or plain, so Medium: SOCRadar's global campaign (cs_sync.exe
+# is a chisel client; zcs.exe, recon2.bat, deliver.out, srv.bin, zcj_sam.hiv and zcj_sys.hiv are staging and hive copies),
+# the pentest crew Lupovis described (ps64.exe PrintSpoofer, also SOCRadar; up2.ps1, cred1-6.ps1, collect2.ps1) and a
+# community post on r/threatintel (recon.ps1 rebuilt from recon.ps1.b64; l4.status, l4.lock, miner.version and miner.log
+# left by the l4.ps1 miner loader).
+$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1|recon\.ps1(\.b64)?|l4\.(status|lock)|miner\.(version|log))$'
 # Web shell names, for files in web roots and requests in the IIS log: w<8 hex> (Field Effect), _vti_<6 hex> (Huntress, in
 # aspnet_client / system_web / Config / App_Start), svc_<6> (Kaseya), settings_prod_* (Elastic), nxw3b (Cynet),
 # inject_memshell (Kaseya), win_upd (Sophos telemetry), resp1a2b3 and nms_k7p (Arctic Wolf: ASPX files exploit payloads
@@ -1151,6 +1162,9 @@ $WebShellNameRx = "^($WebShellNames)\.aspx$"   # used with -match: case does not
 # (SOCRadar: a loader route).
 $ReportedShellNames = 'ant\.aspx|lib_[A-Za-z0-9]+\.aspx|default_[a-z]{4}\.ashx|[\w.-]+\.q7x|nx\.(aspx|php)|Nxploited\.(aspx|php)|z[1-9]\.aspx|payload\.aspx|cache_y3rso1\.aspx'
 $ReportedShellNameRx = "^($ReportedShellNames)$"
+# A community post on r/threatintel: a web shell saved as defauIt.aspx, a capital I in place of the l, to pass for
+# default.aspx. Case matters here (-cmatch, -creplace): a real Default.aspx has no capital I.
+function Test-LookalikePageName([string]$Name) { $Name -cmatch 'I' -and ($Name -creplace 'I', 'l') -eq 'default.aspx' }
 # 360 (Weaxor, a Mallox rebrand): the ransomware runs as System32\svchost.<random>.exe (svchost.Wbrqd.exe in the case 360
 # described) and encrypted files end in .wxx (NEM-RANSOM-001). Arctic Wolf: in a second-wave case the ransomware renamed
 # files to .sorry and .tmpab. Huntress, Unit 42: .tmpac for configuration files. Divert: .nmss, the NMS1 ransomware that a
@@ -2342,7 +2356,7 @@ $walked = 0
             $signer = Get-GenericNameSigner $f
             Add-Finding 'Suspicious temp file' (Get-IocFileSeverity $f.Name $recent ([bool]$signer)) "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime))$(if ($signer) { ", validly signed by $signer" })"
         }
-        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One vendor reported this name (SOCRadar or Lupovis)." }
+        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One source reported this name (SOCRadar, Lupovis or a community post on r/threatintel)." }
         if ($recent -and $f.Extension -in '.exe', '.dll', '.ps1', '.tmp', '.zip', '.bat', '' -and $f.Length -lt 100MB) { Test-FileIoc $f.FullName 'temp' }
     }
 }
@@ -2441,6 +2455,7 @@ $walked = 0
         $new = ($f.CreationTime -ge $Since -or $f.LastWriteTime -ge $Since)
         if ($f.Name -match $WebShellNameRx) { Add-Finding 'Web shell name pattern' 'High' "$($f.FullName) (created $($f.CreationTime))"; continue }
         if ($f.Name -match $ReportedShellNameRx) { Add-Finding 'Web shell name (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime)). One vendor reported this name (ant.aspx: Arctic Wolf; lib_*.aspx, default_*.ashx: Field Effect, HoneyLabs; *.q7x, cache_y3rso1.aspx: SOCRadar; nx, Nxploited, z1-z9.aspx, payload.aspx: Lupovis)." }
+        if (Test-LookalikePageName $f.Name) { Add-Finding 'Lookalike page name' 'Medium' "$($f.FullName) (created $($f.CreationTime)): a capital I in place of the l of default.aspx, the name of a web shell in a community post on r/threatintel. Check its content." }
         if ($new) {
             $shell = $false
             if ($f.Extension -ne '.config' -and $f.Length -lt 5MB) { try { $shell = Test-IdentityShell ([IO.File]::ReadAllBytes($f.FullName)) } catch { $shell = $false } }

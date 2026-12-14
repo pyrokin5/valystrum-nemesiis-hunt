@@ -7,7 +7,7 @@ Sources (links and how each was checked: [SOURCES.md](SOURCES.md)): **MS** = Mic
 **FE** = Field Effect (updated 2026-12-11, and "NemesIIS: How the campaign evolved", 2026-12-10), **R7** = Rapid7 (2026-12-09, updated 2026-12-11), **H** = Huntress blog and
 IOC CSV (2026-12-10, update 8 on 2026-12-12), **A** = Acronis TRU (advisory and the "48 hours in" post, 2026-12-10), **K** = Kaseya (updated 2026-12-11), **AW** = Arctic Wolf (own telemetry and malware analysis, 2026-12-09, updated 2026-12-11),
 **TS** = TrustedSec, **SO** = Sophos X-Ops IoC CSV (2026-12-10), **BD** = Bitdefender IoC CSV (2026-12-10), **SR** = SOCRadar (staging-server write-up, updated 2026-12-12, and a global campaign, 2026-12-12),
-**NA** = N-able MDR (first-hand, 2026-12-09, updated 2026-12-11), **MSB** = Microsoft Security blog on ARTEX and the interim workaround (2026-12-11), **360** = Qihoo 360 antivirus team (WeChat, about 2026-12-11/12; third-party, not independently verified), **HL** = HoneyLabs honeypot report (first-hand; live timeline, last entry 2026-12-13 15:39 UTC), **HR** = Hudson Rock (an exposed operator workspace, 2026-12-12), **EL** = Elastic Security Labs (own telemetry, 2026-12-10) and Elastic's detection rules, **LV** = Lupovis (an operator's exposed server, its sensors and five more posts, 2026-12-10 to 2026-12-13), **CY** = Cynet (telemetry and investigations, 2026-12-10, updated 2026-12-11), **U42** = Unit 42 (Managed Threat Hunting, updated 2026-12-12), **SY** = Symantec Threat Hunter Team (updated 2026-12-10), **DD** = Datadog Security Labs (own investigations, 2026-12-11), **DT** = Darktrace (updated 2026-12-11), **BL** = Blumira (2026-12-10), **HF** = HarfangLab (France; customer telemetry, 2026-12-11), **DV** = Divert (an operator's exposed controller, 2026-12-11), **FI** = NCSC-FI (Traficom) warning 2026-2, **SG** = SigmaHQ rules, **SP** = Splunk Security Content, **MS22** = Microsoft Security blog posts on IIS modules (2022-07-26, 2022-12-12). Community detection packs on GitHub (read 2026-12-13; not vendor sources, see [SOURCES.md](SOURCES.md#community-detection-packs)): **UB** = ubais7, **SA** = Salehswt, **TN** = Tenrion618, **MB** = merabytes. FE also cites Sophos, Blackpoint Cyber and other researchers.
+**NA** = N-able MDR (first-hand, 2026-12-09, updated 2026-12-11), **MSB** = Microsoft Security blog on ARTEX and the interim workaround (2026-12-11), **360** = Qihoo 360 antivirus team (WeChat, about 2026-12-11/12; third-party, not independently verified), **HL** = HoneyLabs honeypot report (first-hand; live timeline, last entry 2026-12-13 15:39 UTC), **HR** = Hudson Rock (an exposed operator workspace, 2026-12-12), **EL** = Elastic Security Labs (own telemetry, 2026-12-10) and Elastic's detection rules, **LV** = Lupovis (an operator's exposed server, its sensors and five more posts, 2026-12-10 to 2026-12-13), **CY** = Cynet (telemetry and investigations, 2026-12-10, updated 2026-12-11), **U42** = Unit 42 (Managed Threat Hunting, updated 2026-12-12), **SY** = Symantec Threat Hunter Team (updated 2026-12-10), **DD** = Datadog Security Labs (own investigations, 2026-12-11), **DT** = Darktrace (updated 2026-12-11), **BL** = Blumira (2026-12-10), **HF** = HarfangLab (France; customer telemetry, 2026-12-11), **DV** = Divert (an operator's exposed controller, 2026-12-11), **RD** = a community post on Reddit r/threatintel (2026-12-14; not independently verified; its new hosts cited by public urlscan.io scans), **MO** = a security researcher's abuse report to MoneroOcean (GitHub issue, 2026-12-12), **FI** = NCSC-FI (Traficom) warning 2026-2, **SG** = SigmaHQ rules, **SP** = Splunk Security Content, **MS22** = Microsoft Security blog posts on IIS modules (2022-07-26, 2022-12-12). Community detection packs on GitHub (read 2026-12-13; not vendor sources, see [SOURCES.md](SOURCES.md#community-detection-packs)): **UB** = ubais7, **SA** = Salehswt, **TN** = Tenrion618, **MB** = merabytes. FE also cites Sophos, Blackpoint Cyber and other researchers.
 
 ## How indicators are classified
 
@@ -15,7 +15,7 @@ IOC CSV (2026-12-10, update 8 on 2026-12-12), **A** = Acronis TRU (advisory and 
    patterns from a first-hand vendor that observed or reproduced the activity. These fill the
    tables below; every row names its source.
 2. **Community-observed** - behaviour widely reported but not independently validated, used only as
-   low-confidence context. The scanner User-Agents in NEM-HTTP-007 are the clearest example; the PoC markers from community detection packs (UB, TN) are another.
+   low-confidence context. The scanner User-Agents in NEM-HTTP-007 are the clearest example; the PoC markers from community detection packs (UB, TN) are another. The post on Reddit's r/threatintel (RD) is the one community source of hosts: they are in the tables below, marked RD, cited by public urlscan.io scans, and match like vendor values.
 3. **Engineering heuristics** - the behavioural rules (`NEM-HTTP-*`, `NEM-CORR-*`), built from the
    structure of the observed exploitation rather than from a vendor signature. They look for
    combinations of request features and never assert successful execution. See
@@ -35,7 +35,7 @@ IOC CSV (2026-12-10, update 8 on 2026-12-12), **A** = Acronis TRU (advisory and 
 | 103.96.1[.]40, 103.96.1[.]50 | IP | Initial access to a Weaxor ransomware victim (first probe 2026-12-09 15:27) | 360 |
 | 157.254.222[.]237, 95.137.214[.]89 | IP | Source of the `X-Cmd` PoC variant in a Sorry ransomware case (2026-12-11 00:17); 95.137.214[.]89 is listed without a role in the summary used | 360 |
 | 111.55.75[.]72, 47.94.191[.]186, 47.76.167[.]113 | IP | Scanners on shared or dynamic ranges (mobile carrier, cloud provider): `X-Marker` check-mode PoC (2026-12-11 01:02) and `NEMESIIS-RCE` mass scan (02:07). **Low confidence, expiry 2027-01-10; on their own they report Medium / Low. Not for permanent blocking** | 360 |
-| 45.67.86[.]85 (serves `client_console.exe`), 77.239.124[.]139:6488 (`/v1/bootstrap`), 23.148.180[.]192:19199 (`/updates/check`) | IP | Payload and C2 hosts, 2026-12-11/12: `client_console.exe` saved in `C:\windows\temp` and started; a PowerShell agent loader; the agent's C2 (AES-CBC and HMAC-SHA256, check-in every 10 seconds) | HL |
+| 45.67.86[.]85 (serves `client_console.exe`), 77.239.124[.]139:6488 and, on 2026-12-14, :6477 (`/v1/bootstrap`), 23.148.180[.]192:19199 (`/updates/check`) | IP | Payload and C2 hosts, 2026-12-11/12: `client_console.exe` saved in `C:\windows\temp` and started; a PowerShell agent loader; the agent's C2 (AES-CBC and HMAC-SHA256, check-in every 10 seconds) | HL |
 | 217[.]154[.]63[.]180, 159[.]223[.]213[.]65, 87[.]83[.]64[.]13, 107[.]172[.]10[.]154, 189[.]24[.]66[.]66, 202[.]79[.]161[.]61, 68[.]64[.]181[.]203, 156[.]67[.]218[.]37, 38[.]60[.]125[.]177, 180[.]210[.]220[.]54 | IP | Exploit senders that ran commands or dropped files afterwards (2026-12-09 to 12): a certutil download of a miner, a PowerShell loader, the `WebGrease.Ext.dll` module, `PotatoRun.exe`, recon commands | HL |
 | 167[.]86[.]122[.]185, 54[.]46[.]68[.]6, 8[.]218[.]234[.]140, 23[.]81[.]40[.]18, 49[.]51[.]252[.]22, 125[.]115[.]119[.]160, 31[.]40[.]205[.]155, 104[.]248[.]198[.]37, 68[.]183[.]10[.]174, 188[.]166[.]103[.]124, 85[.]155[.]15[.]124, 178[.]128[.]246[.]176, 188[.]166[.]86[.]210, 87[.]98[.]227[.]134, 167[.]71[.]76[.]59, 152[.]42[.]129[.]76, 164[.]90[.]193[.]86, 167[.]71[.]73[.]75, 178[.]128[.]246[.]40, 164[.]90[.]203[.]159, 104[.]248[.]82[.]37, 134[.]122[.]55[.]196, 159[.]65[.]205[.]31, 167[.]71[.]2[.]78, 68[.]183[.]14[.]6, 142[.]93[.]230[.]107, 159[.]223[.]214[.]172, 159[.]223[.]219[.]212, 188[.]166[.]109[.]9, 34[.]101[.]232[.]26, 34[.]105[.]195[.]128, 34[.]107[.]97[.]40, 34[.]12[.]146[.]108, 34[.]128[.]104[.]90, 34[.]128[.]76[.]186, 34[.]14[.]192[.]89, 34[.]146[.]251[.]112, 34[.]147[.]230[.]113, 34[.]150[.]53[.]32, 34[.]153[.]185[.]3, 34[.]180[.]127[.]171, 34[.]84[.]110[.]70, 34[.]84[.]178[.]251, 34[.]84[.]236[.]85, 34[.]87[.]221[.]122, 34[.]92[.]109[.]73, 34[.]92[.]117[.]25, 34[.]92[.]187[.]244, 34[.]92[.]77[.]26, 34[.]93[.]254[.]86, 35[.]197[.]168[.]49, 35[.]200[.]45[.]59, 35[.]204[.]214[.]57, 35[.]229[.]144[.]230, 35[.]241[.]105[.]140, 35[.]243[.]124[.]230, 182[.]134[.]26[.]223 | IP | Exploit senders that only sent marker or validation checks (2026-12-09 to 12), mostly DigitalOcean and Google Cloud. **Low confidence, expiry 2027-01-10; on their own they report Medium / Low. Not for permanent blocking** | HL |
 | aic2.fuckapt[.]com | Domain | Dropper host: `/nim142748/check_in?os=windows&arch=amd64` and `/gorstatic/x9k`, fetched with an `X-Implant-Token` header | HL |
@@ -126,6 +126,8 @@ IOC CSV (2026-12-10, update 8 on 2026-12-12), **A** = Acronis TRU (advisory and 
 | www.ll0c[.]top | Domain | C2 of the `cve.exe` / `dllhostx.exe` implant | HF |
 | c05.143-246-58-21.sslip[.]io | Domain | XMRig mining pool (listed by its exact name) | HF |
 | authshieldmax[.]com | Domain | Telemetry, task and payload service of a Notepad++ plugin agent found on an operator's server | DV |
+| kargotakibi[.]org (`/keyy.txt`) | Domain | Served `keyy.txt` (urlscan.io scan, 2026-12-13), the web shell that a PowerShell dropper saves as `defauIt.aspx` in a writable folder of the web root. The site itself is a Turkish parcel-tracking site | RD |
+| 59281edf.gosite-exo-hu.pages[.]dev (`/l4.ps1`) | Domain | Served `l4.ps1` (urlscan.io scan, 2026-12-14), which a PowerShell loader runs in memory; miner files then appear in `C:\Windows\Temp`. Listed by its exact name: `pages.dev` is Cloudflare Pages | RD |
 
 N-able also lists public Ethereum RPC endpoints (`eth.drpc[.]org`, `rpc.flashbots[.]net`, `rpc.mevblocker[.]io`,
 `eth.merkle[.]io`) that the implant queries. They are real services, so they are not indicators here (N-able: "alert on
@@ -143,6 +145,11 @@ are left out for the same reason as other scanners.
 Darktrace also lists `2.57.122[.]12`, probably the known payload host `2.57.122[.]129` cut short (see
 [SOURCES.md](SOURCES.md#where-sources-disagree)). Divert publishes 95 addresses without roles on purpose; they are not
 indicators here.
+
+The Reddit post (RD) also lists 77.239.124[.]139 (port 6477), 59.96.60[.]100:6767, 68.164.5[.]179,
+proxy2.plexmex1bcd[.]tech and alphaprod.s3.amazonaws[.]com, all listed above from other sources. Its other addresses
+(172.66.46[.]230, 13.224.235[.]22, 13.227.15[.]4, 52.92.2[.]170, 3.5.94[.]115) are Cloudflare and AWS hosting that the
+downloads resolved to; they are not indicators here.
 
 A match on an IP or domain is reported at **Moderate** confidence (`NEM-NET-001`): addresses change hands and hosting
 is shared, so one network match is a lead, not proof. A match only on the public file-sharing service `filebin[.]net`
@@ -288,6 +295,7 @@ gateway host) is listed by its exact name and rated like any other host; the ser
 | 15b6d510237820ef2dc5ceb250f1889d6064c797460f2b84554fa8d62599aaeb | `vmware.exe`, the hcons-agent launcher | HF |
 | fdc48c1d1af08eda61ea3a34151c16d6d15772ea56dbea88567f6201454ec2ad | `r.ps1`, the NMS1 ransomware (encrypts to `.nmss`) | DV |
 | 9a61586b5abb725285689e01c9b068ac8299510fd6cb3307f2634d89ba8cc08e | `mine.cmd`, the miner bootstrap of the same operator | DV |
+| ecd9d40e1e5c688c10058c0ca0a08cf1e6678084813683032d29e869341c2f51 | `Chrome-2.exe` from the alphaprod S3 bucket, a Monero mining worm; NemesIIS attackers saved it as `C:\Windows\Temp\Chrome-2.exe` with the quoted certutil form (HL, RD) | MO |
 
 A hash match is reported as `ConfirmedArtifact` / High confidence (`NEM-HASH-001`): the file is a known malicious
 file. It does not show which vulnerability brought it there.
@@ -386,6 +394,9 @@ compiled exploit pages (the hash differs for every compile) and decoy PNG, and D
 | `nx.aspx`, `nx.php`, `Nxploited.aspx`, `Nxploited.php` in a web root | Shells of the Nxploited tool (Medium) | LV |
 | `nms<hex>.txt` in the web root or in Temp | Command output written where it can be downloaded (High) | HF, HL |
 | Files ending `.nmss`; scheduled task `XMRIGM` (every two minutes) | NMS1 ransomware (`NEM-RANSOM-001`; Divert says its recovered keys can restore files of this build) and the same operator's miner (High). The ransom note `README_RESTORE.txt` is not checked: the name is generic | DV |
+| `Chrome-<n>.exe` in Temp (`Chrome-1.exe`, `Chrome-2.exe`, `Chrome-111.exe`) | Miner loader (High) | BD, HL, RD |
+| `recon.ps1`, `recon.ps1.b64`, `l4.status`, `l4.lock`, `miner.version`, `miner.log` in `C:\Windows\Temp` | A recon script rebuilt from Base64, and files left by the `l4.ps1` miner loader (Medium: one source, plain names) | RD |
+| `defauIt.aspx` (a capital I in place of the l) in a web root | Web shell named to pass for `default.aspx`; reported whatever its age (Medium: one source) | RD |
 
 ## Command lines (children of w3wp.exe)
 
@@ -441,6 +452,7 @@ compiled exploit pages (the hash differs for every compile) and decoy PNG, and D
 | `X-Nemesis-Token` | Header the `nc.ps1` stealer sends to its relay (script text; it is outbound, so it is not in IIS logs) | LV, HF |
 | `==SITES==`, `##SYSINFO##`, `credscan<n>.ps1`, `dllhostx.exe` | Output delimiters, a credential stealer run in memory and another name of the `cve.exe` implant | HF |
 | `svcst2.exe`, `lsass3.exe`, `winlg5.exe` | Miner copies started by the `XMRIGM` task | DV |
+| `Select-String -Path $env:APP_POOL_CONFIG -Pattern 'physicalPath=...'`, then a writable folder up to four levels deep | Web shell dropper looking for the web root; the PowerShell form of the `findstr /i physicalPath` search | RD |
 
 Harvest-type commands (config reads, secret searches, archiving, uploads, domain discovery, cloud metadata) are
 matched on every command on the host, so routine admin, backup and monitoring commands match them too. The script

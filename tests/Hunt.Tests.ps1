@@ -3535,6 +3535,53 @@ Describe '2.9.0 source refresh' {
     }
 }
 
+Describe '2.9.2 community post on r/threatintel' {
+    It 'names the Temp file <Name> as a known loader name: <Hit>' -ForEach @(
+        @{ Name = 'Chrome-2.exe'; Hit = $true }; @{ Name = 'Chrome-1.exe'; Hit = $true }; @{ Name = 'Chrome-111.exe'; Hit = $true }
+        @{ Name = 'chrome.exe'; Hit = $false }; @{ Name = 'ChromeSetup.exe'; Hit = $false }; @{ Name = 'Chrome-2.exe.config'; Hit = $false }
+    ) {
+        $Name -match $TempNameRegex | Should -Be $Hit
+    }
+    It 'names the single-source Temp file <Name>: <Hit>' -ForEach @(
+        @{ Name = 'recon.ps1'; Hit = $true }; @{ Name = 'recon.ps1.b64'; Hit = $true }; @{ Name = 'l4.status'; Hit = $true }
+        @{ Name = 'l4.lock'; Hit = $true }; @{ Name = 'miner.version'; Hit = $true }; @{ Name = 'miner.log'; Hit = $true }
+        @{ Name = 'recon.psm1'; Hit = $false }; @{ Name = 'myrecon.ps1'; Hit = $false }; @{ Name = 'l4.txt'; Hit = $false }
+        @{ Name = 'miner.exe'; Hit = $false }
+    ) {
+        $Name -match $TempNameMediumRx | Should -Be $Hit
+    }
+    It 'keeps the single-source names out of the High temp list' {
+        foreach ($n in 'recon.ps1', 'l4.status', 'miner.log') { $n -match $TempNameRegex | Should -BeFalse }
+    }
+    It 'finds the web root search through the app pool config' {
+        Test-CmdIoc 'powershell -c "$c = Select-String -Path $env:APP_POOL_CONFIG -Pattern ''physicalPath=""([^""]+)""''"' | Should -BeTrue
+    }
+    It 'leaves <Text> alone' -ForEach @(
+        @{ Text = 'powershell -c Get-Content $env:APP_POOL_CONFIG' }
+        @{ Text = 'appcmd list vdir /text:physicalPath' }
+    ) {
+        Test-CmdIoc $Text | Should -BeFalse
+    }
+    It 'names <Name> as a lookalike of default.aspx: <Hit>' -ForEach @(
+        @{ Name = 'defauIt.aspx'; Hit = $true }; @{ Name = 'DefauIt.aspx'; Hit = $true }
+        @{ Name = 'default.aspx'; Hit = $false }; @{ Name = 'Default.aspx'; Hit = $false }; @{ Name = 'DEFAULT.ASPX'; Hit = $false }
+        @{ Name = 'Index.aspx'; Hit = $false }
+    ) {
+        Test-LookalikePageName $Name | Should -Be $Hit
+    }
+    It 'checks every file in a web root for the lookalike name' {
+        $Source | Should -Match 'Test-LookalikePageName \$f\.Name'
+    }
+    It 'carries the two hosts from the post and the Chrome-2.exe hash from the researcher report' {
+        foreach ($d in 'kargotakibi.org', '59281edf.gosite-exo-hu.pages.dev') { $IocDomains | Should -Contain $d }
+        $IocDomains | Should -Not -Contain 'pages.dev'
+        $IocHashes.ContainsKey('ecd9d40e1e5c688c10058c0ca0a08cf1e6678084813683032d29e869341c2f51') | Should -BeTrue
+    }
+    It 'leaves the shared Cloudflare and AWS addresses from the post out' {
+        foreach ($ip in '172.66.46.230', '13.224.235.22', '13.227.15.4', '52.92.2.170', '3.5.94.115') { $IocIPs | Should -Not -Contain $ip }
+    }
+}
+
 Describe 'End to end: offline IIS log run' -Skip:($env:OS -ne 'Windows_NT') {
     BeforeAll {
         $script:E2E = Join-Path ([IO.Path]::GetTempPath()) ('vnh-e2e-' + [guid]::NewGuid().ToString('N'))
