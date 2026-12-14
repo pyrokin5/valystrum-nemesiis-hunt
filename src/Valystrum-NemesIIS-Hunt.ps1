@@ -66,7 +66,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.9.0
+    Version:   2.9.1
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -99,7 +99,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.9.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.9.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 
@@ -108,6 +108,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 if (-not $isAdmin) { Write-Warning 'Not running elevated: Security log, other users'' files and some registry keys will be skipped. Re-run as Administrator.' }
 # 32-bit PowerShell on 64-bit Windows sees a redirected System32 and registry (Intune runs scripts that way unless told
 # otherwise), so the hunt starts itself again in 64-bit PowerShell with the same parameters and passes the exit code on.
+# The command goes as readable text, so process logs and security tools show what runs.
 function Get-RelaunchCommand([string]$ScriptPath, [string]$WorkDir, $Bound) {
     $q = { param($s) "'" + ([string]$s).Replace("'", "''") + "'" }
     $parts = foreach ($k in $Bound.Keys) {
@@ -120,15 +121,17 @@ function Get-RelaunchCommand([string]$ScriptPath, [string]$WorkDir, $Bound) {
     }
     # Without -ExitCode or -RemediationsExitCode the script sets no code, and $LASTEXITCODE would be that of the last tool it ran.
     $setsCode = [bool]$Bound['ExitCode'] -or [bool]$Bound['RemediationsExitCode']
-    "Set-Location -LiteralPath $(& $q $WorkDir); & $(& $q $ScriptPath) $($parts -join ' '); exit $(if ($setsCode) { '$LASTEXITCODE' } else { '0' })"
+    $cmd = "Set-Location -LiteralPath $(& $q $WorkDir); & $(& $q $ScriptPath) $($parts -join ' '); exit $(if ($setsCode) { '$LASTEXITCODE' } else { '0' })"
+    # Windows PowerShell does not escape a double quote inside a native argument, and 32767 is the command-line limit.
+    if ($cmd.IndexOf('"') -lt 0 -and $cmd.Length -lt 30000) { $cmd }
 }
 $script:Wow64Gap = $false
 if (-not [Environment]::Is64BitProcess -and [Environment]::Is64BitOperatingSystem) {
     $ps64 = "$env:windir\sysnative\WindowsPowerShell\v1.0\powershell.exe"
-    $enc = if ($PSCommandPath) { [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-RelaunchCommand $PSCommandPath (Get-Location -PSProvider FileSystem).ProviderPath $PSBoundParameters))) }
-    if ($enc -and $enc.Length -lt 30000 -and (Test-Path -LiteralPath $ps64)) {   # 32767 is the command-line limit
+    $cmd = if ($PSCommandPath) { Get-RelaunchCommand $PSCommandPath (Get-Location -PSProvider FileSystem).ProviderPath $PSBoundParameters }
+    if ($cmd -and (Test-Path -LiteralPath $ps64)) {
         Write-Host '32-bit PowerShell: running the hunt again in 64-bit PowerShell.'
-        & $ps64 -NoProfile -NonInteractive -ExecutionPolicy (Get-ExecutionPolicy) -EncodedCommand $enc
+        & $ps64 -NoProfile -NonInteractive -ExecutionPolicy (Get-ExecutionPolicy) -Command $cmd
         exit $LASTEXITCODE
     }
     $script:Wow64Gap = $true

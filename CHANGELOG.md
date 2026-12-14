@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-14
+
+A user reported that an EDR product blocked the 2.9.0 release file as "Defense Evasion". The alert matched the file's
+SHA-256 on an indicator list; this release explains such detections and removes one behaviour that security tools
+commonly flag.
+
+### Changed
+- Started from 32-bit PowerShell, the script starts itself again in 64-bit PowerShell with the command as readable text
+  (`-Command`) instead of base64 (`-EncodedCommand`), so process logs and security tools show what runs. If a parameter
+  value holds a double quote, it gives the 32-bit warning instead of restarting.
+
+### Added
+- README section "Why security tools may flag this script": hash matches, script text and the restart, how to check the
+  file, where to look for the source of a detection, and how to report it.
+
 ## [2.9.0] - 2026-12-13
 
 An eleventh source pass (2026-12-13) and a search for sources outside the United States: new reports from Datadog,
