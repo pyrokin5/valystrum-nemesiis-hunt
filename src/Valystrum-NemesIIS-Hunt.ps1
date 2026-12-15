@@ -70,7 +70,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.10.0
+    Version:   2.10.1
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -108,7 +108,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.10.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.10.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 $script:PatchInfo = $null   # set in step 1; $null (logs only, or the step was skipped) means the patch time is unknown
@@ -481,10 +481,11 @@ $FixKBs = @{
     'KB5137299' = 'Win11 26H2, .NET 3.5 + 4.8.1'
 }
 # Minimum fixed System.Web.dll for the installed .NET 4.x release (MSRC fixed-build column).
-# Release numbers: 4.6.2 = 394802, 4.7.2 = 461808, 4.8 = 528040, 4.8.1 = 533320.
+# Release numbers: 4.6.2 = 394802, 4.7.2 = 461808, 4.8 = 528040, 4.8.1 = 533320. Win11 26H2 (build 26300) has its own
+# 4.8.1 branch: its October build 4.8.10008.0 is not fixed but is above the 4.8.9366.0 of every other 4.8.1 system.
 function Get-FixedWebBuild {
-    param([int]$Release)
-    if ($Release -ge 533320) { [version]'4.8.9366.0' }
+    param([int]$Release, [int]$OsBuild)
+    if ($Release -ge 533320) { if ($OsBuild -eq 26300) { [version]'4.8.10011.0' } else { [version]'4.8.9366.0' } }
     elseif ($Release -ge 528040) { [version]'4.8.4813.0' }
     elseif ($Release -ge 394802) { [version]'4.7.4152.0' }
 }
@@ -496,21 +497,38 @@ function Get-FixedWebBuild35 {
     else { [version]'2.0.50727.9192' }
 }
 # December 10, 2026 out-of-band Windows fix for CVE-2026-105519 (a separate IIS bug), from MSRC. Revision 2
-# (2026-12-11) only added Visual Studio rows and revision 2.1 (2026-12-12) only changed the FAQ; the Windows builds below
-# are unchanged.
-# Minimum Windows revision (UBR) per build. Server 2025 and Win11 24H2+ list a hotpatch fix first; the lower number is used.
+# (2026-12-11) only added Visual Studio rows, revision 2.1 (2026-12-12) only changed the FAQ and revision 2.2 (2026-12-14)
+# repeats revision 2; the Windows builds below are unchanged.
+# Fixed Windows revisions (UBR) per build. Fix: the normal update. Server 2025 and Win11 24H2 to 26H2 also have a lower
+# hotpatch fix (Hotpatch). Dec8 is the normal December 8 update, which is above the hotpatch fix but does not have this
+# fix; it is the only normal build between the two (Microsoft's release history, read 2026-12-15).
 # shortcut: Server 2012 / 2012 R2 and Win11 23H2 have no MSRC row, so no check; revisit if MSRC adds them.
 function Get-FixedOsRevision {
     param([int]$OsBuild, [bool]$IsServer)
     switch ($OsBuild) {
-        14393 { 9784 }
-        17763 { 9625 }
-        { $_ -in 19044, 19045 } { 7943 }
-        20348 { 6019 }
-        26100 { if ($IsServer) { 33922 } else { 10187 } }
-        { $_ -in 26200, 26300 } { 10187 }
-        28000 { 3782 }
+        14393 { @{ Fix = 9784 } }
+        17763 { @{ Fix = 9625 } }
+        { $_ -in 19044, 19045 } { @{ Fix = 7943 } }
+        20348 { @{ Fix = 6019 } }
+        26100 { if ($IsServer) { @{ Fix = 34034; Hotpatch = 33922; Dec8 = 34029 } } else { @{ Fix = 10251; Hotpatch = 10187; Dec8 = 10248 } } }
+        { $_ -in 26200, 26300 } { @{ Fix = 10251; Hotpatch = 10187; Dec8 = 10248 } }
+        28000 { @{ Fix = 3782 } }
     }
+}
+# $Need: one row of Get-FixedOsRevision. From Hotpatch up to Dec8 a server is on the hotpatch track and has the fix.
+function Test-OsRevisionFixed($Need, [int]$Ubr) {
+    [bool]($Ubr -ge $Need.Fix -or ($Need.Hotpatch -and $Ubr -ge $Need.Hotpatch -and $Ubr -lt $Need.Dec8))
+}
+function Get-OsPatchRow([int]$OsBuild, [int]$Ubr, $Need) {
+    $at = "Windows $OsBuild.$Ubr"; $fix = "$OsBuild.$($Need.Fix)"
+    if (Test-OsRevisionFixed $Need $Ubr) {
+        $s = if ($Ubr -ge $Need.Fix) { "$at is at or above the CVE-2026-105519 fix ($fix)." } else { "$at has the CVE-2026-105519 fix through the December 10 hotpatch ($OsBuild.$($Need.Hotpatch))." }
+        if ($OsBuild -ne 14393) { $s += ' That update also includes the CVE-2026-145705 (IIS2Bleed) fix.' }
+        return [pscustomobject]@{ Severity = 'Info'; Text = $s }
+    }
+    $s = if ($Need.Hotpatch -and $Ubr -ge $Need.Hotpatch) { "$at has the December 8 update, not the December 10 one with the CVE-2026-105519 fix ($fix): install it." }
+         else { "$at is BELOW the CVE-2026-105519 fix ($fix$(if ($Need.Hotpatch) { ", or $OsBuild.$($Need.Hotpatch) with hotpatching" })): install the December 10 out-of-band Windows update." }
+    [pscustomobject]@{ Severity = 'Medium'; Text = "$s This is a separate IIS bug, exploitable when an app uses ASP.NET Forms authentication or URL based authorization." }
 }
 # Event and log times come as UTC or local; compare dates in local time, as Get-HotFix gives them.
 function ConvertTo-LocalTime([datetime]$Time) { if ($Time.Kind -eq [DateTimeKind]::Utc) { $Time.ToLocalTime() } else { $Time } }
@@ -2429,13 +2447,11 @@ if ($ndp) { Add-Finding 'Patch' 'Info' ".NET Framework 4.x: version $($ndp.Versi
 if ($os.Caption -match 'Server 2012') {
     Add-Finding 'Patch' 'High' "$($os.Caption): Microsoft lists no fix for Windows Server 2012 / 2012 R2. Isolate it from untrusted networks and migrate (Field Effect, Acronis)."
 }
-# CVE-2026-105519 is a separate IIS bug with its own out-of-band Windows update (MSRC: exploited; needs Forms authentication with path-based access rules).
+# CVE-2026-105519 is a separate IIS bug with its own out-of-band Windows update (MSRC: exploited; an app needs ASP.NET Forms
+# authentication or URL based authorization).
 $ubr = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).UBR
 $needUbr = Get-FixedOsRevision ([int]$os.BuildNumber) ($os.ProductType -ne 1)
-if ($needUbr -and $null -ne $ubr) {
-    if ([int]$ubr -ge $needUbr) { Add-Finding 'Patch' 'Info' "Windows $($os.BuildNumber).$ubr is at or above the CVE-2026-105519 fix ($($os.BuildNumber).$needUbr).$(if ([int]$os.BuildNumber -ne 14393) { ' That update also includes the CVE-2026-145705 (IIS2Bleed) fix.' })" }
-    else { Add-Finding 'Patch' 'Medium' "Windows $($os.BuildNumber).$ubr is BELOW the CVE-2026-105519 fix ($($os.BuildNumber).$needUbr): install the December 10 out-of-band Windows update. This is a separate IIS bug, exploitable when an app uses Forms authentication with path-based access rules." }
-}
+if ($needUbr -and $null -ne $ubr) { $row = Get-OsPatchRow ([int]$os.BuildNumber) ([int]$ubr) $needUbr; Add-Finding 'Patch' $row.Severity $row.Text }
 $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue)
 $installedFix = @($hotfixes | Where-Object { $FixKBs.ContainsKey($_.HotFixID) })
 # An installed update does nothing until the restart: the old System.Web.dll stays loaded (Field Effect, Acronis, Huntress).
@@ -2450,7 +2466,7 @@ foreach ($fw in 'Framework64', 'Framework') {
         $sw = "$env:windir\Microsoft.NET\$fw\$ver\System.Web.dll"
         if (-not (Test-Path -LiteralPath $sw)) { continue }
         $have = Get-FileBuild (Get-Item -LiteralPath $sw).VersionInfo
-        $need = if ($ver -eq 'v2.0.50727') { Get-FixedWebBuild35 ([int]$os.BuildNumber) } elseif ($ndp.Release) { Get-FixedWebBuild ([int]$ndp.Release) }
+        $need = if ($ver -eq 'v2.0.50727') { Get-FixedWebBuild35 ([int]$os.BuildNumber) } elseif ($ndp.Release) { Get-FixedWebBuild ([int]$ndp.Release) ([int]$os.BuildNumber) }
         if (-not $need) { Add-Finding 'Patch' 'Info' "$fw $ver System.Web.dll $have (no fixed build known for this release)"; continue }
         if ($have -ge $need) { Add-Finding 'Patch' 'Info' "$fw $ver System.Web.dll $have is at or above the fixed build $need"; if ($null -eq $buildOk) { $buildOk = $true } }
         else {
@@ -3053,7 +3069,7 @@ foreach ($w in $w3) {
         foreach ($m in (Get-Process -Id $w.ProcessId -ErrorAction Stop).Modules) {
             if ($m.ModuleName -match '^System\.Web(\.ni)?\.dll$' -and $ndp.Release) {
                 $have = Get-FileBuild $m.FileVersionInfo
-                $need = if ($have.Major -eq 2) { Get-FixedWebBuild35 ([int]$os.BuildNumber) } else { Get-FixedWebBuild ([int]$ndp.Release) }
+                $need = if ($have.Major -eq 2) { Get-FixedWebBuild35 ([int]$os.BuildNumber) } else { Get-FixedWebBuild ([int]$ndp.Release) ([int]$os.BuildNumber) }
                 if ($need -and $have -lt $need) {
                     Add-Finding 'Old System.Web loaded in w3wp.exe' 'High' "PID $($w.ProcessId) pool '$pool' runs $($m.ModuleName) $have (fixed: $need). Restart the server."
                     if ($script:PatchInfo) { $script:PatchInfo.Exposed = $true } else { $script:PatchInfo = [pscustomobject]@{ Known = $true; Exposed = $true; InstalledOn = $null; ActiveFrom = $null } }

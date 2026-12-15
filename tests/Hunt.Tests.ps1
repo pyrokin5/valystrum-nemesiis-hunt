@@ -194,6 +194,16 @@ Describe 'Patch build checks (MSRC fixed builds)' {
     It 'returns nothing for releases older than 4.6.2' {
         Get-FixedWebBuild 378389 | Should -BeNullOrEmpty
     }
+    # Win11 26H2 has its own 4.8.1 branch (MSRC, KB5137299: 4.8.10011.0). Its October build 4.8.10008.0 (KB5127694) is not
+    # fixed, but it is above the 4.8.9366.0 of every other 4.8.1 system.
+    It 'needs .NET 4.8.1 build <Fixed> on Windows build <Os>' -ForEach @(
+        @{ Os = 26300; Fixed = '4.8.10011.0' }
+        @{ Os = 26200; Fixed = '4.8.9366.0' }
+        @{ Os = 26100; Fixed = '4.8.9366.0' }
+        @{ Os = 20348; Fixed = '4.8.9366.0' }
+    ) {
+        (Get-FixedWebBuild 533320 $Os) | Should -Be ([version]$Fixed)
+    }
     It 'maps the Windows build to the fixed .NET 3.5 build' -ForEach @(
         @{ Os = 14393; Fixed = '2.0.50727.8990' }
         @{ Os = 17763; Fixed = '2.0.50727.9077' }
@@ -207,11 +217,47 @@ Describe 'Patch build checks (MSRC fixed builds)' {
         @{ Os = 17763; Server = $true;  Fixed = 9625 }
         @{ Os = 19045; Server = $false; Fixed = 7943 }
         @{ Os = 20348; Server = $true;  Fixed = 6019 }
-        @{ Os = 26100; Server = $true;  Fixed = 33922 }
-        @{ Os = 26100; Server = $false; Fixed = 10187 }
+        @{ Os = 26100; Server = $true;  Fixed = 34034 }
+        @{ Os = 26100; Server = $false; Fixed = 10251 }
+        @{ Os = 26200; Server = $false; Fixed = 10251 }
+        @{ Os = 26300; Server = $false; Fixed = 10251 }
         @{ Os = 28000; Server = $false; Fixed = 3782 }
     ) {
-        (Get-FixedOsRevision $Os $Server) | Should -Be $Fixed
+        (Get-FixedOsRevision $Os $Server).Fix | Should -Be $Fixed
+    }
+    # Server 2025 and Win11 24H2 to 26H2 have two fixed builds: the normal update and a lower hotpatch one. The normal
+    # December 8 update (34029, 10248) is above the hotpatch fix but does not have this fix.
+    It 'calls build <Os> (server: <Server>) at revision <Ubr> fixed: <Want> (<Why>)' -ForEach @(
+        @{ Os = 26100; Server = $true;  Ubr = 33822; Want = $false; Why = 'November update' }
+        @{ Os = 26100; Server = $true;  Ubr = 33917; Want = $false; Why = 'December 8 hotpatch' }
+        @{ Os = 26100; Server = $true;  Ubr = 33922; Want = $true;  Why = 'December 10 hotpatch' }
+        @{ Os = 26100; Server = $true;  Ubr = 34029; Want = $false; Why = 'December 8 update' }
+        @{ Os = 26100; Server = $true;  Ubr = 34034; Want = $true;  Why = 'December 10 update' }
+        @{ Os = 26100; Server = $true;  Ubr = 34200; Want = $true;  Why = 'a later update' }
+        @{ Os = 26100; Server = $false; Ubr = 10075; Want = $false; Why = 'November preview' }
+        @{ Os = 26100; Server = $false; Ubr = 10185; Want = $false; Why = 'December 8 hotpatch' }
+        @{ Os = 26100; Server = $false; Ubr = 10187; Want = $true;  Why = 'December 10 hotpatch' }
+        @{ Os = 26200; Server = $false; Ubr = 10248; Want = $false; Why = 'December 8 update' }
+        @{ Os = 26300; Server = $false; Ubr = 10248; Want = $false; Why = 'December 8 update' }
+        @{ Os = 26300; Server = $false; Ubr = 10251; Want = $true;  Why = 'December 10 update' }
+        @{ Os = 26200; Server = $false; Ubr = 10253; Want = $true;  Why = 'a later update' }
+        @{ Os = 20348; Server = $true;  Ubr = 6016;  Want = $false; Why = 'December 8 update' }
+        @{ Os = 20348; Server = $true;  Ubr = 6019;  Want = $true;  Why = 'December 10 update' }
+    ) {
+        Test-OsRevisionFixed (Get-FixedOsRevision $Os $Server) $Ubr | Should -Be $Want
+    }
+    It 'reports revision <Ubr> of Server 2025 as <Severity>: <Why>' -ForEach @(
+        @{ Ubr = 34029; Severity = 'Medium'; Why = 'the December 8 update without the fix'; Has = 'December 8 update'; Not = 'at or above' }
+        @{ Ubr = 32230; Severity = 'Medium'; Why = 'an older build'; Has = 'BELOW the CVE-2026-105519 fix'; Not = 'at or above' }
+        @{ Ubr = 33922; Severity = 'Info'; Why = 'the December 10 hotpatch'; Has = 'hotpatch'; Not = 'BELOW' }
+        @{ Ubr = 34034; Severity = 'Info'; Why = 'the December 10 update'; Has = 'at or above the CVE-2026-105519 fix'; Not = 'BELOW' }
+    ) {
+        $r = Get-OsPatchRow 26100 $Ubr (Get-FixedOsRevision 26100 $true)
+        $r.Severity | Should -Be $Severity
+        $r.Text | Should -BeLike "*$Has*"
+        $r.Text | Should -Not -BeLike "*$Not*"
+        $r.Text | Should -BeLike "*26100.$Ubr*"
+        if ($Severity -eq 'Medium') { $r.Text | Should -BeLike '*26100.34034*' }
     }
     It 'keeps the CVE-2026-105519 revision at or above the CVE-2026-145705 (IIS2Bleed) fix on build <Os> (server: <Server>)' -ForEach @(
         @{ Os = 17763; Server = $true;  Bleed = 9623 }
@@ -224,7 +270,8 @@ Describe 'Patch build checks (MSRC fixed builds)' {
         @{ Os = 28000; Server = $false; Bleed = 3779 }
     ) {
         # MSRC lowest fixed revision for CVE-2026-145705 (revision 1, 2026-12-08); the message in Step 1 relies on this
-        (Get-FixedOsRevision $Os $Server) | Should -BeGreaterOrEqual $Bleed
+        $n = Get-FixedOsRevision $Os $Server
+        $(if ($n.Hotpatch) { $n.Hotpatch } else { $n.Fix }) | Should -BeGreaterOrEqual $Bleed
     }
     It 'has no CVE-2026-105519 fixed revision for builds MSRC does not list' {
         Get-FixedOsRevision 9600 $true | Should -BeNullOrEmpty

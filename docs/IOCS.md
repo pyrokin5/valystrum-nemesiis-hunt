@@ -671,7 +671,7 @@ never show in the installed-update list, and an installed update only counts aft
 | Server 2022 | | | KB5137287 | KB5137284 |
 | Server 2025 | | | | KB5137282 |
 | Win10 21H2 / 22H2 | | | KB5137288 | KB5137285 |
-| Win11 23H2 | | | | KB5137286 (no longer in MSRC's list on 2026-12-11; still a valid fix if installed) |
+| Win11 23H2 | | | | No published fix: MSRC dropped KB5137286 by 2026-12-11, and Microsoft's link for it leads to October's update. The file build decides |
 | Win11 24H2 / 25H2 | | | | KB5137282 |
 | Win11 26H1 | | | | KB5137297 (4.8.1), KB5138063 (3.5) |
 | Win11 26H2 | | | | KB5137299 |
