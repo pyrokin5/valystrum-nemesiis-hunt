@@ -1137,6 +1137,8 @@ Describe 'Host checks (2.0.0 audit fixes)' {
         @{ Image = 'C:\inetpub\app\bin\roslyn\csc.exe';                       Cl = 'csc.exe /shared';              Sev = 'Info' }
         @{ Image = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\vbc.exe'; Cl = 'vbc.exe /noconfig';            Sev = 'Medium' }
         @{ Image = 'C:\Program Files\App\helper.exe';                         Cl = 'helper.exe';                   Sev = 'Medium' }
+        @{ Image = 'C:\Windows\System32\notepad.exe';                         Cl = 'notepad.exe';                  Sev = 'High' }   # Sophos, ThreatDown
+        @{ Image = 'C:\Program Files\Notepad++\notepad++.exe';                Cl = 'notepad++.exe x.txt';          Sev = 'Medium' }
         @{ Image = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'; Cl = 'csc.exe zz_probe';             Sev = 'High' }
     ) {
         Get-WebChildSeverity $Image $Cl | Should -Be $Sev
@@ -2184,8 +2186,12 @@ Describe '2.3.1 Arctic Wolf indicators and log-rule fixes' {
         It 'lists the exploitation sources and the stage 1 host' {
             foreach ($ip in '211.167.38.218', '211.167.38.226', '130.94.37.220') { $IocIPs | Should -Contain $ip }
         }
-        It 'leaves out an IP without a role, shared Cloudflare addresses and abused public services' {
-            foreach ($ip in '186.190.215.154', '172.64.80.1', '172.67.170.157') { $IocIPs | Should -Not -Contain $ip }
+        It 'leaves out addresses no vendor gives a role, shared Cloudflare addresses and abused public services' {
+            # 186.190.215.154 was here until 2.11.0: eSentire and F6 now call it an exploit source
+            $IocIPs | Should -Contain '186.190.215.154'
+            # Darktrace (two), eSentire's advisory and LevelBlue: listed there without saying what the address did
+            foreach ($ip in '2.57.122.12', '205.172.58.170', '38.91.106.5', '45.79.190.212') { $IocIPs | Should -Not -Contain $ip }
+            foreach ($ip in '172.64.80.1', '172.67.170.157') { $IocIPs | Should -Not -Contain $ip }
             foreach ($d in 'webhook.site', 'ntfy.sh') { $IocDomains | Should -Not -Contain $d }
         }
         It 'lists the TdAgent loader, backdoor and marker-file hashes' {
@@ -4117,7 +4123,7 @@ Describe 'Indicators of 13 and 14 December 2026' {
     }
     It 'rates a running child of w3wp.exe: <Name> is <Sev>' -ForEach @(
         @{ Name = 'cmd.exe'; Cl = 'cmd.exe /c whoami'; Sev = 'High' }
-        @{ Name = 'notepad.exe'; Cl = 'C:\Windows\system32\notepad.exe'; Sev = 'Medium' }   # Sophos: an injected stager
+        @{ Name = 'notepad.exe'; Cl = 'C:\Windows\system32\notepad.exe'; Sev = 'High' }   # Sophos: an injected stager; ThreatDown: it started the encryptor
         @{ Name = 'csc.exe'; Cl = 'csc.exe /noconfig @x.cmdline'; Sev = 'Info' }
     ) {
         Get-RunningWebChildSeverity $Name $Cl | Should -Be $Sev
@@ -4127,6 +4133,8 @@ Describe 'Indicators of 13 and 14 December 2026' {
         @{ Name = 'svc_iis2'; Hit = $true }
         @{ Name = 'nmsadm'; Hit = $true }   # Unit 42
         @{ Name = 'nmsadmin'; Hit = $false }
+        @{ Name = 'svc32'; Hit = $true }   # Bitdefender, WithSecure
+        @{ Name = 'svc321'; Hit = $false }
         @{ Name = 'Administrator'; Hit = $false }
     ) {
         $Name -match $AttackerAccountRx | Should -Be $Hit
@@ -4140,5 +4148,66 @@ Describe 'Indicators of 13 and 14 December 2026' {
         $hit = @(Get-CarrierLockout $sxs)
         $hit.Count | Should -Be 1
         $hit[0] | Should -BeLike '*aspnet_webadmin*_x\defauIt.aspx'
+    }
+}
+
+Describe 'Host signs from first-hand reports read on 15 December 2026' {
+    It 'rates the task <Name> as <Sev>' -ForEach @(
+        @{ Name = '\MyTaska'; Sev = 'Medium' }              # WithSecure
+        @{ Name = '\WHDL_ps_wget'; Sev = 'Medium' }         # WithSecure
+        @{ Name = '\WinSvcCacheUpdate'; Sev = 'Medium' }    # Zscaler
+        @{ Name = '\IISCacheMaintenance'; Sev = 'Medium' }  # Wiz
+    ) {
+        Get-IocTaskSeverity $Name | Should -Be $Sev
+    }
+    It 'does not take the task name <Name> for one of them' -ForEach @(
+        @{ Name = '\MyTask' }
+        @{ Name = '\Backup\IISCacheMaintenanceWeekly' }
+    ) {
+        Get-IocTaskSeverity $Name | Should -BeNullOrEmpty
+    }
+    It 'reports an Edge update task that does not start the Edge updater: <Name>, <Action>' -ForEach @(
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineCore'; Action = 'C:\Users\Public\x.exe'; Want = $true }
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineUA'; Action = 'powershell.exe -w hidden'; Want = $true }
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineCore{6F3A1C2B-1111-2222-3333-444455556666}'; Action = 'C:\Windows\Temp\a.exe'; Want = $true }
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineCore'; Action = 'C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe /c'; Want = $false }
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineUA{6F3A1C2B-1111-2222-3333-444455556666}'; Action = '"%ProgramFiles(x86)%\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe" /ua /installsource scheduler'; Want = $false }
+        @{ Name = 'MicrosoftEdgeUpdateTaskMachineCore'; Action = ''; Want = $false }
+        @{ Name = 'GoogleUpdateTaskMachineCore'; Action = 'C:\Windows\Temp\a.exe'; Want = $false }
+    ) {
+        Test-FakeEdgeTask $Name $Action | Should -Be $Want
+    }
+    It 'rates the Temp file <Name>: <Hit>' -ForEach @(
+        @{ Name = 'CSFalconService.exe'; Hit = $true }   # Wiz: a fake name of CrowdStrike's sensor
+        @{ Name = 'n12345678.txt'; Hit = $true }         # eSentire
+        @{ Name = 'n1234567.txt'; Hit = $true }
+        @{ Name = 'n123456.txt'; Hit = $false }
+        @{ Name = 'n123456789.txt'; Hit = $false }
+        @{ Name = 'notes1234567.txt'; Hit = $false }
+    ) {
+        $Name -match $TempNameMediumRx | Should -Be $Hit
+        $Name -match $TempNameRegex | Should -BeFalse
+    }
+    It 'looks on disk for every drop-path rule, not only in the name test' {
+        $m = [regex]::Match($Source, '(?s)\$dropGlobs = (.+?)\r?\nforeach ')
+        $m.Success | Should -BeTrue
+        $globs = [regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value.Replace('$env:ProgramData', 'C:\ProgramData').Replace('$env:windir', 'C:\Windows') }
+        $examples = 'C:\ProgramData\DeviceHealth_0123456789', 'C:\Windows\SystemTemp\nemesis_url', 'C:\Windows\Temp\H_012abc',
+            'C:\ProgramData\Microsoft\Windows\Caches\0123456789abcdef0123456789abcdef\pythonw.exe', 'C:\ProgramData\svcd\svcd.exe',
+            'C:\ProgramData\windows-check-tools.exe', 'C:\ProgramData\wmca-1a2b3c4d'
+        foreach ($r in $DropPathRules) {
+            $ex = @($examples | Where-Object { $_ -match $r.Rx })
+            $ex.Count | Should -BeGreaterThan 0 -Because "the rule $($r.Note) needs an example path here"
+            @($globs | Where-Object { $ex[0] -like $_ }).Count | Should -BeGreaterThan 0 -Because "the scan must look at $($ex[0])"
+        }
+    }
+    It 'knows the wmca folder of the miner guard (Zscaler): <Path>' -ForEach @(
+        @{ Path = 'C:\ProgramData\wmca-1a2b3c4d'; Hit = $true }
+        @{ Path = 'C:\ProgramData\wmca-1a2b3c4d\nm-dog.bat'; Hit = $true }
+        @{ Path = 'C:\ProgramData\wmca-vendor\app.log'; Hit = $false }
+    ) {
+        $r = Get-DropArtifact $Path
+        [bool]$r | Should -Be $Hit
+        if ($Hit) { $r.Sev | Should -Be 'Medium' }
     }
 }

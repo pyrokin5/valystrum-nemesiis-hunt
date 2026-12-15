@@ -70,7 +70,7 @@
 
 .NOTES
     Product:   Valystrum NemesIIS Hunt
-    Version:   2.10.1
+    Version:   2.11.0
     Copyright: (c) 2026 Valystrum and contributors
     License:   MIT (see LICENSE)
     Project:   valystrum-nemesiis-hunt - contributions welcome, see CONTRIBUTING.md
@@ -108,7 +108,7 @@ $ErrorActionPreference = 'Continue'
 # -SummaryOnly: no console text, so standard output holds only the summary line. Script scope: the caller's session is not changed.
 if ($SummaryOnly) { $PSDefaultParameterValues = @{ 'Write-Host:InformationAction' = 'Ignore' }; $WarningPreference = 'SilentlyContinue' }
 $ScriptStart = Get-Date
-$ScriptVersion = '2.10.1'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
+$ScriptVersion = '2.11.0'   # keep equal to "Version:" in the header and the top entry of CHANGELOG.md (a test checks it)
 $script:SuspiciousRequests = New-Object System.Collections.Generic.List[object]
 $script:HostProcessSignals = New-Object System.Collections.Generic.List[object]
 $script:PatchInfo = $null   # set in step 1; $null (logs only, or the step was skipped) means the patch time is unknown
@@ -203,9 +203,10 @@ $IocIPs = @(
     '198.211.100.122',
     # N-able
     '64.176.59.221','23.94.252.94','68.164.5.179',
+    # ThreatDown
+    '103.96.1.40',
     # 360
-    '103.96.1.40','103.96.1.50','157.254.222.237','111.55.75.72','47.94.191.186','47.76.167.113',
-    '95.137.214.89',
+    '103.96.1.50','157.254.222.237','111.55.75.72','47.94.191.186','47.76.167.113','95.137.214.89',
     # HoneyLabs
     '45.67.86.85','77.239.124.139','23.148.180.192','217.154.63.180','159.223.213.65','87.83.64.13',
     '107.172.10.154','189.24.66.66','202.79.161.61','68.64.181.203','156.67.218.37','38.60.125.177',
@@ -254,7 +255,14 @@ $IocIPs = @(
     '146.190.35.59','64.23.190.1','147.182.206.187','162.33.179.204','89.117.1.18','42.200.172.254',
     '172.86.84.235',
     # SANS ISC
-    '143.246.211.95'
+    '143.246.211.95',
+    # WithSecure
+    '103.85.20.214','156.229.27.131','143.246.58.21','179.43.183.154','43.165.186.129','211.101.239.28',
+    '146.19.69.62',
+    # eSentire
+    '172.86.85.103','186.190.215.154',
+    # JPCERT/CC
+    '95.214.181.14','103.213.248.178'
 )
 # END GENERATED IOC IPs
 # BEGIN GENERATED IOC Domains (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
@@ -286,7 +294,13 @@ $IocDomains = @(
     # Divert
     'authshieldmax.com',
     # urlscan.io
-    'kargotakibi.org','59281edf.gosite-exo-hu.pages.dev'
+    'kargotakibi.org','59281edf.gosite-exo-hu.pages.dev',
+    # WithSecure
+    'c2.179.43.183.154.sslip.io','94.183.156.20.sslip.io','sync.microsoftupdateonline.com',
+    # eSentire
+    'plexmex1bcd.tech',
+    # ESET
+    'i.jiancai008.com','ftp.jiancai008.com','i.zhzy999.net','x.trustx.cc'
 )
 # END GENERATED IOC Domains
 # BEGIN GENERATED IOC Hashes (tools/Sync-Iocs.ps1 -Write; edit data/indicators.json, not this block)
@@ -345,7 +359,7 @@ $IocHashes = @{
     'f83560719a0054cb9911811372d0fcb2d8b3704d30c5503cd0aeeccda3dc6b4b' = 'dropped driver (Acronis TRU)'
     'd2fcf28897ddc2137141d838b734664ff7592e03fcd467a433a51cb4976b4fb1' = 'wx.exe miner in C:\ProgramData\b (Acronis TRU)'
     # Bitdefender
-    '0c1abd84493b0f6b8599c643fdfa448c3f48b50035f2df16e09f4d1f803e39b7' = 'ransomware detected as Mallox, run as svchost.<5 random>.exe in System32 (Bitdefender; sample not analyzed)'
+    '0c1abd84493b0f6b8599c643fdfa448c3f48b50035f2df16e09f4d1f803e39b7' = 'Ransomware run as svchost.<5 random>.exe in System32; Cynet confirmed it running (Bitdefender, Cynet, ThreatDown, Sophos)'
     '56813d5b3e613d332cb471b1a777c111a87cb16bfa568a23b639f7bc16b17666' = 'nvm.exe dropper from 212.83.162.37 (Bitdefender)'
     'bfb26c32a47b6ddd438b9073067353a3b7dc8083402e7cb5b2330ff89fde023d' = 'file.exe shellcode loader from 104.223.123.137 (Bitdefender)'
     'd245e274640e14121fed06ae492cae09832a07cf156deb44690796f75e37ba08' = 'Chrome-111.exe miner loader from 87.118.88.159 (Bitdefender)'
@@ -461,6 +475,18 @@ $IocHashes = @{
     'ff8e50436785427fef9aff7c348a7293cbc820a13714d901e057bd7398b555af' = 'tdrv2.exe - test program, purpose not known (Infrawatch)'
     # SANS ISC
     '6b802e0b0f20c74edd7761f99e9f4dab392246ef0e7feaf09744cd5a46c58c32' = 'VMware.exe from 64.204.80.111, saved as v.exe (SANS ISC diary 33602; hash given only as a VirusTotal link)'
+    # eSentire
+    '02ffab86036c1ba034e8b040f07728a27d2a3e8b554c73f47362a730d8a0cae4' = 'Cobalt Strike beacon, decoded in memory by its loader (eSentire)'
+    '648ac4311e9ccd70ebf9f7ee49b857ea410fd75327be6d9807d8119ca3db33f9' = 'Stage 2 PowerShell loader of a Cobalt Strike beacon (eSentire)'
+    '96661e3d54e85246176c356549cb31dbcc02e6bfa840d8e2607c5d9885676d6d' = 'WolF web shell (eSentire)'
+    '4e6ed73b67a01a3ca438d18f13a9f8c129b2a5a8d96064b3a825bb8a1dbcd467' = 'AntSword eval web shell, ant.aspx (eSentire)'
+    'de2282e3aa44d3876c1c242c98428bfb8c6c99d2143712afb2104621a8de1728' = 'EtherSnake, a Python backdoor that reads its C2 from a smart contract (eSentire)'
+    # ESET
+    '02c28d2dc4913434607a15947b93dc7c6185f7009f190bac8fc648e2d681fd41' = 'sihosts.exe, the NemesIIS Autohunt worm (ESET gives its SHA-1; this SHA-256 of the same file is from a community report)'
+    # LevelBlue
+    'cbb8f8a2d15268bd0cea5221e2c11994082ea1d2af7845b4dd58c51728bd6e7b' = 'nx.aspx, file name only (LevelBlue SpiderLabs)'
+    '209bd3b57a87aa2adcfb17ad2d618c570b4a338c7b1b60176f1bd262425920c5' = 'nx.php, file name only (LevelBlue SpiderLabs)'
+    'fa47401fc174698bcd621040c9b183f1abea56e17d5f7d992fec6118339aff00' = 'FujimiHelper.exe, file name only (LevelBlue SpiderLabs)'
 }
 # END GENERATED IOC Hashes
 # December 8, 2026 .NET Framework fixes, from Microsoft's MSRC update guide (CVE-2026-142748, revision 2.1).
@@ -1156,17 +1182,16 @@ $CompilerShell = '\\(vbc|csc)\.exe$'   # a compiler that starts a shell is not n
 # A child of w3wp.exe: High for a shell/recon tool or IoC text. csc.exe is Info, because every C# site compiles pages
 # (for example after the fix replaces System.Web.dll). vbc.exe stays Medium: it is the compiler the exploit itself uses.
 function Get-WebChildSeverity([string]$Image, [string]$CommandLine) {
-    if ((Test-CmdIoc $CommandLine) -or $Image -match $ShellChild) { 'High' } elseif ($Image -match '\\csc\.exe$') { 'Info' } else { 'Medium' }
+    if ((Test-CmdIoc $CommandLine) -or $Image -match $ShellChild -or $Image -match '\\notepad\.exe$') { 'High' } elseif ($Image -match '\\csc\.exe$') { 'Info' } else { 'Medium' }
 }
-# A child of w3wp.exe that is running now. notepad.exe is Medium: Sophos found a stager injected into a notepad.exe that
-# w3wp.exe started without arguments (one source, and a running process does not show what it does).
+# A child of w3wp.exe that is running now. notepad.exe is High, also in events: Sophos found a stager injected into a
+# notepad.exe that w3wp.exe started, and ThreatDown saw such a notepad.exe start the Weaxor encryptor.
 function Get-RunningWebChildSeverity([string]$Name, [string]$CommandLine) {
-    if ($Name -match '^(cmd|powershell|pwsh|whoami|certutil|curl|reg|findstr|net|net1|ipconfig)\.exe$' -or (Test-CmdIoc $CommandLine)) { 'High' }
-    elseif ($Name -eq 'notepad.exe') { 'Medium' } else { 'Info' }
+    if ($Name -match '^(cmd|powershell|pwsh|whoami|certutil|curl|reg|findstr|net|net1|ipconfig|notepad)\.exe$' -or (Test-CmdIoc $CommandLine)) { 'High' } else { 'Info' }
 }
-# Local accounts attackers created: svc_iis* (Acronis, a hidden administrator made with GodPotato) and nmsadm (Unit 42, a
-# hidden administrator with RDP and a WinRM listener turned on).
-$AttackerAccountRx = '^(svc_iis|nmsadm$)'
+# Local accounts attackers created: svc_iis* (Acronis, a hidden administrator made with GodPotato), nmsadm (Unit 42, a
+# hidden administrator with RDP and a WinRM listener turned on) and svc32 (Bitdefender, WithSecure).
+$AttackerAccountRx = '^(svc_iis|(nmsadm|svc32)$)'
 # Unit 42: one crew took ownership of the WinSxS carrier folders and renamed default.aspx to defauIt.aspx (a capital I),
 # so other attackers' requests fail. Windows never names a file that way. Returns the renamed pages under $WinSxS.
 function Get-CarrierLockout([string]$WinSxS) {
@@ -1303,8 +1328,9 @@ $WebOutputNameRx = '^nms[0-9a-f]{4,}\.txt$'
 # is a chisel client; zcs.exe, recon2.bat, deliver.out, srv.bin, zcj_sam.hiv and zcj_sys.hiv are staging and hive copies),
 # the pentest crew Lupovis described (ps64.exe PrintSpoofer, also SOCRadar; up2.ps1, cred1-6.ps1, collect2.ps1) and a
 # community post on r/threatintel (recon.ps1 rebuilt from recon.ps1.b64; l4.status, l4.lock, miner.version and miner.log
-# left by the l4.ps1 miner loader).
-$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1|recon\.ps1(\.b64)?|l4\.(status|lock)|miner\.(version|log))$'
+# left by the l4.ps1 miner loader). Wiz: CSFalconService.exe, a fake of CrowdStrike's sensor, whose real file is under
+# Program Files. eSentire: command output in n<7-8 digits>.txt.
+$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1|recon\.ps1(\.b64)?|l4\.(status|lock)|miner\.(version|log)|CSFalconService\.exe|n\d{7,8}\.txt)$'
 # Web shell names, for files in web roots and requests in the IIS log: w<8 hex> (Field Effect), _vti_<6 hex> (Huntress, in
 # aspnet_client / system_web / Config / App_Start), svc_<6> (Kaseya), settings_prod_* (Elastic), nxw3b (Cynet),
 # inject_memshell (Kaseya), win_upd (Sophos telemetry), resp1a2b3 and nms_k7p (Arctic Wolf: ASPX files exploit payloads
@@ -1369,14 +1395,21 @@ $RunKeyIocNames = @('WinComponent', 'WinHealthMonitor', 'WinHost', 'suFvKXWtWck'
 # execution in the global campaign). XMRIGM (Divert: starts the miner every two minutes). Elastic's WindowsTask,
 # SOCRadar's \Microsoft\Network\svcn (a chisel client every 15 minutes) and the pentest crew's SYSTEM tasks (Lupovis:
 # ScanNet, CredHunt, UL2, POST2, CRED3-CRED6, W1, WPUT, FIX1, SCAN1, UPLOAD1) are plain names other software could use:
-# Medium. $Name is a task name or a full task path.
+# Medium. So are, each from one vendor: MyTaska (WithSecure: starts conhoz.exe as SYSTEM every five minutes, on 28 devices),
+# WHDL_ps_wget (WithSecure, a WinHost downloader), WinSvcCacheUpdate (Zscaler, starts nm-dog.bat) and IISCacheMaintenance
+# (Wiz, puts the web shell back at start-up). $Name is a task name or a full task path.
 function Get-IocTaskSeverity([string]$Name) {
     $leaf = $Name.Substring($Name.LastIndexOf('\') + 1)
     if ($leaf -in 'WinComponent', 'WinUpdate', 'WinWatchdog', 'WinHostUpdate', 'WinHostBoot', 'ZV7HqjIjz5', 'ZV7HqjIjz5Svc',
         'WinNetCacheSvc', 'WinNetCacheSvcBoot', 'c2pytmp', 'c2sys', 'SysSh2', 'XMRIGM' -or
         $leaf -match '^(MicrosoftEdgeUpdateTask[0-9a-f]{4}|npp_\d+m?)$' -or $Name -match '\\Microsoft\\Windows\\DeviceHealth\\D[0-9a-f]{10}$') { 'High' }
     elseif ($leaf -in 'WindowsTask', 'ScanNet', 'CredHunt', 'UL2', 'POST2', 'CRED3', 'CRED4', 'CRED5', 'CRED6', 'W1', 'WPUT', 'FIX1',
-        'SCAN1', 'UPLOAD1' -or $Name -match '\\Microsoft\\Network\\svcn$') { 'Medium' }
+        'SCAN1', 'UPLOAD1', 'MyTaska', 'WHDL_ps_wget', 'WinSvcCacheUpdate', 'IISCacheMaintenance' -or $Name -match '\\Microsoft\\Network\\svcn$') { 'Medium' }
+}
+# Engineering heuristic (no vendor signature): the Edge updater's task names with another program behind them. The real
+# tasks (MicrosoftEdgeUpdateTaskMachineCore / MachineUA, with or without a GUID) start MicrosoftEdgeUpdate.exe in EdgeUpdate.
+function Test-FakeEdgeTask([string]$Name, [string]$Action) {
+    [bool]($Name -match '^MicrosoftEdgeUpdateTaskMachine(Core|UA)' -and $Action -and $Action -notmatch '\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate\.exe')
 }
 # SOCRadar: services named zc and 14 or more digits, made by Impacket-style remote execution in the global campaign.
 function Test-OperatorServiceName([string]$Name) { $Name -match '^zc\d{14,}$' }
@@ -1385,7 +1418,8 @@ function Test-OperatorServiceName([string]$Name) { $Name -match '^zc\d{14,}$' }
 # ProgramData, and the loader's SystemTemp\nemesis_url folder; Windows\Temp\H_<6 hex> (Unit 42 only: Medium). c2py
 # (Symantec): pythonw.exe in a 32-hex folder under ProgramData\Microsoft\Windows\Caches. SOCRadar: the svcd agent and
 # svcnet.exe, a modified chisel (one vendor, plain names: Medium). Datadog: the Go implant copies itself to
-# ProgramData\windows-check-tools.exe (one vendor: Medium).
+# ProgramData\windows-check-tools.exe (one vendor: Medium). Zscaler: wmca-<8 hex> with nm-dog.bat, which keeps the miner
+# running (one vendor: Medium).
 $script:DropPathRules = @(
     @{ Rx = '\\ProgramData\\DeviceHealth_(marker_)?[0-9a-f]{10}(\.txt)?(\\|$)'; Sev = 'High'; Note = 'Sorry ransomware staging (Huntress, Unit 42)' }
     @{ Rx = '\\SystemTemp\\nemesis_url(\\|$)'; Sev = 'High'; Note = 'Sorry ransomware loader staging (Unit 42)' }
@@ -1393,6 +1427,7 @@ $script:DropPathRules = @(
     @{ Rx = '\\ProgramData\\Microsoft\\Windows\\Caches\\[0-9a-f]{32}\\pythonw\.exe$'; Sev = 'Medium'; Note = 'c2py implant location (Symantec)' }
     @{ Rx = '\\ProgramData\\(svcd\\svcd|svcnet)\.exe$'; Sev = 'Medium'; Note = 'custom agent or modified chisel (SOCRadar)' }
     @{ Rx = '\\ProgramData\\windows-check-tools\.exe$'; Sev = 'Medium'; Note = 'Go backdoor copy (Datadog)' }
+    @{ Rx = '\\ProgramData\\wmca-[0-9a-f]{8}(\\|$)'; Sev = 'Medium'; Note = 'miner guard folder with nm-dog.bat (Zscaler)' }
 )
 function Get-DropArtifact([string]$Path) { foreach ($r in $DropPathRules) { if ($Path -match $r.Rx) { return $r } } }
 
@@ -2545,6 +2580,8 @@ foreach ($t in Get-ScheduledTask -ErrorAction SilentlyContinue) {
     $taskSev = Get-IocTaskSeverity "$($t.TaskPath)$($t.TaskName)"
     if ($taskSev) {
         Add-Finding 'Scheduled task (IoC name)' $taskSev "$($t.TaskPath)$($t.TaskName) [$($t.State)]: $acts"
+    } elseif (Test-FakeEdgeTask $t.TaskName $acts) {
+        Add-Finding 'Edge update task starts another program' 'Medium' "$($t.TaskPath)$($t.TaskName) [$($t.State)]: $acts. The real task starts MicrosoftEdgeUpdate.exe in Microsoft\EdgeUpdate."
     } elseif ($acts -and ($acts -match $SuspPath -or (Test-CmdIoc $acts))) {
         Add-Finding 'Suspicious scheduled task' 'Medium' "$($t.TaskPath)$($t.TaskName) [$($t.State)]: $acts"
     }
@@ -2601,7 +2638,7 @@ foreach ($e in Get-Evt -LogName 'Security' -Id 4732) {
         Add-Finding 'Added to local group (4732)' 'Medium' ("{0} | {1} -> {2} | by {3}" -f $e.TimeCreated, $d['MemberName'], $d['TargetUserName'], $d['SubjectUserName'])
     }
 }
-try { foreach ($u in @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Name -match $AttackerAccountRx })) { Add-Finding 'Local attacker account (IoC)' 'High' "$($u.Name) enabled=$($u.Enabled) last logon $($u.LastLogon). svc_iis* (Acronis) and nmsadm (Unit 42) are hidden administrators made after a break-in." } } catch {}
+try { foreach ($u in @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Name -match $AttackerAccountRx })) { Add-Finding 'Local attacker account (IoC)' 'High' "$($u.Name) enabled=$($u.Enabled) last logon $($u.LastLogon). svc_iis* (Acronis) and nmsadm (Unit 42) are hidden administrators made after a break-in; svc32 is an account Bitdefender and WithSecure saw attackers create." } } catch {}
 try { foreach ($m in Get-LocalGroupMember -Group Administrators -ErrorAction Stop) { Add-Finding 'Local Administrators' 'Info' "$($m.Name) ($($m.ObjectClass))" } } catch {}
 
 # Defender exclusions: attackers exclude their own folder before downloading the payload (Acronis)
@@ -2712,7 +2749,7 @@ foreach ($sd in "$env:windir\System32", "$env:windir\SysWOW64") {
 # Names with a random part (Get-DropArtifact). A folder is reported once and the files in it are hashed.
 $dropGlobs = "$env:ProgramData\DeviceHealth_*", "$env:windir\SystemTemp\nemesis_url", "$env:windir\Temp\H_*",
     "$env:ProgramData\Microsoft\Windows\Caches\*\pythonw.exe", "$env:ProgramData\svcd\svcd.exe", "$env:ProgramData\svcnet.exe",
-    "$env:ProgramData\windows-check-tools.exe"
+    "$env:ProgramData\windows-check-tools.exe", "$env:ProgramData\wmca-*"
 foreach ($it in Get-Item -Path $dropGlobs -Force -ErrorAction SilentlyContinue) {
     $r = Get-DropArtifact $it.FullName
     if (-not $r) { continue }
@@ -2733,7 +2770,7 @@ $walked = 0
             $signer = Get-GenericNameSigner $f
             Add-Finding 'Suspicious temp file' (Get-IocFileSeverity $f.Name $recent ([bool]$signer)) "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime))$(if ($signer) { ", validly signed by $signer" })"
         }
-        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One source reported this name (SOCRadar, Lupovis or a community post on r/threatintel)." }
+        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One source reported this name (SOCRadar, Lupovis, Wiz, eSentire or a community post on r/threatintel)." }
         if ($recent -and $f.Extension -in '.exe', '.dll', '.ps1', '.tmp', '.zip', '.bat', '' -and $f.Length -lt 100MB) { Test-FileIoc $f.FullName 'temp' }
     }
 }
@@ -3053,7 +3090,7 @@ foreach ($p in $procs) {
     if ($p.ProcessId -eq $PID -or $cl -match $SelfRx) { continue }
     if ($w3Ids -contains $p.ParentProcessId) {
         $sev = Get-RunningWebChildSeverity $p.Name $cl
-        Add-Finding 'Child of w3wp.exe (running)' $sev "PID $($p.ProcessId) $($p.Name): $cl$(if ($p.Name -eq 'notepad.exe') { ' (Sophos: a stager was injected into a notepad.exe that w3wp.exe started without arguments)' })"
+        Add-Finding 'Child of w3wp.exe (running)' $sev "PID $($p.ProcessId) $($p.Name): $cl$(if ($p.Name -eq 'notepad.exe') { ' (Sophos: a stager was injected into a notepad.exe that w3wp.exe started; ThreatDown: it started the Weaxor encryptor)' })"
         if ($sev -eq 'High') { $flaggedPids[[int]$p.ProcessId] = $true }
     }
     if ($p.Name -eq 'svchost.exe' -and $path -and $path -notmatch '\\(System32|SysWOW64)\\svchost\.exe$') { Add-Finding 'Fake svchost.exe (running)' 'High' "PID $($p.ProcessId): $path $cl"; $flaggedPids[[int]$p.ProcessId] = $true }
