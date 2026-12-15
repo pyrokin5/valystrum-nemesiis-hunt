@@ -23,7 +23,8 @@ New first-hand sources, and checks from their reports. Every new value was check
 - The local account `svc32` (Bitdefender, WithSecure): High.
 - Medium, one vendor each: the tasks `MyTaska` and `WHDL_ps_wget` (WithSecure), `WinSvcCacheUpdate` (Zscaler) and
   `IISCacheMaintenance` (Wiz); `C:\ProgramData\wmca-<8 hex>` with `nm-dog.bat` (Zscaler); `CSFalconService.exe`
-  in a Temp folder (Wiz); the output file `n<7-8 digits>.txt` (eSentire).
+  in a Temp folder (Wiz); the output file `n<7-8 digits>.txt` (eSentire); `conhoz.exe`, `upsupx3.exe` and
+  `cap.run-<hex>.ps1` in Windows Temp (WithSecure).
 - Medium, a heuristic: an Edge update task (`MicrosoftEdgeUpdateTaskMachineCore` / `MachineUA`) that does not start
   `MicrosoftEdgeUpdate.exe`.
 - docs/SOURCES.md: the new sources, what was left out and why, and that Datadog and Microsoft disagree on whether the

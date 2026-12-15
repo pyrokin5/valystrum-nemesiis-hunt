@@ -1329,8 +1329,9 @@ $WebOutputNameRx = '^nms[0-9a-f]{4,}\.txt$'
 # the pentest crew Lupovis described (ps64.exe PrintSpoofer, also SOCRadar; up2.ps1, cred1-6.ps1, collect2.ps1) and a
 # community post on r/threatintel (recon.ps1 rebuilt from recon.ps1.b64; l4.status, l4.lock, miner.version and miner.log
 # left by the l4.ps1 miner loader). Wiz: CSFalconService.exe, a fake of CrowdStrike's sensor, whose real file is under
-# Program Files. eSentire: command output in n<7-8 digits>.txt.
-$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1|recon\.ps1(\.b64)?|l4\.(status|lock)|miner\.(version|log)|CSFalconService\.exe|n\d{7,8}\.txt)$'
+# Program Files. eSentire: command output in n<7-8 digits>.txt. WithSecure: conhoz.exe, which the MyTaska task starts as
+# SYSTEM, upsupx3.exe, which makes that task, and cap.run-<hex>.ps1, a privilege escalation framework (first stage).
+$TempNameMediumRx = '^(cs_sync\.exe|zcs\.exe|recon2\.bat|zcj_(sam|sys)\.hiv|deliver\.out|srv\.bin|ps64\.exe|up2\.ps1|cred[1-6]\.ps1|collect2\.ps1|recon\.ps1(\.b64)?|l4\.(status|lock)|miner\.(version|log)|CSFalconService\.exe|n\d{7,8}\.txt|conhoz\.exe|upsupx3\.exe|cap\.run-[0-9a-f]+\.ps1)$'
 # Web shell names, for files in web roots and requests in the IIS log: w<8 hex> (Field Effect), _vti_<6 hex> (Huntress, in
 # aspnet_client / system_web / Config / App_Start), svc_<6> (Kaseya), settings_prod_* (Elastic), nxw3b (Cynet),
 # inject_memshell (Kaseya), win_upd (Sophos telemetry), resp1a2b3 and nms_k7p (Arctic Wolf: ASPX files exploit payloads
@@ -2770,7 +2771,7 @@ $walked = 0
             $signer = Get-GenericNameSigner $f
             Add-Finding 'Suspicious temp file' (Get-IocFileSeverity $f.Name $recent ([bool]$signer)) "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime))$(if ($signer) { ", validly signed by $signer" })"
         }
-        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One source reported this name (SOCRadar, Lupovis, Wiz, eSentire or a community post on r/threatintel)." }
+        elseif ($recent -and $f.Name -match $TempNameMediumRx) { Add-Finding 'Suspicious temp file (single vendor)' 'Medium' "$($f.FullName) (created $($f.CreationTime), modified $($f.LastWriteTime)). One source reported this name (SOCRadar, Lupovis, Wiz, eSentire, WithSecure or a community post on r/threatintel)." }
         if ($recent -and $f.Extension -in '.exe', '.dll', '.ps1', '.tmp', '.zip', '.bat', '' -and $f.Length -lt 100MB) { Test-FileIoc $f.FullName 'temp' }
     }
 }

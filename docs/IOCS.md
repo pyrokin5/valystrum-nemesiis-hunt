@@ -462,6 +462,7 @@ output, different on every host) and of six compiled exploit pages and build rec
 | `C:\ProgramData\wmca-<8 hex>` with `nm-dog.bat` | Restarts the miner (Medium: one source) | ZS |
 | `CSFalconService.exe` in a Temp folder | Second stage that poses as CrowdStrike's sensor, whose real file is under Program Files (Medium: one source) | WZ |
 | `C:\Windows\Temp\n<7-8 digits>.txt` | Command output (Medium: one source, a plain name) | ES |
+| `conhoz.exe`, `upsupx3.exe`, `cap.run-<hex>.ps1` in `C:\Windows\Temp` | Started by the `MyTaska` task, creates that task, and the first stage of a privilege escalation framework (Medium: one source) | WS |
 | `C:\Windows\Temp\cs_sync.exe` (chisel), `zcs.exe`, `recon2.bat`, `deliver.out`, `srv.bin`, `zcj_sam.hiv`, `zcj_sys.hiv`; `cache_y3rso1.aspx` in a web root | Staging files, hive copies and a loader route (Medium: one vendor, plain names) | SR |
 | Scheduled tasks `ScanNet`, `CredHunt`, `UL2`, `POST2`, `CRED3` to `CRED6`, `W1`, `WPUT`, `FIX1`, `SCAN1`, `UPLOAD1` (as SYSTEM) | The pentest crew's tasks (Medium: plain names) | LV |
 | `C:\Windows\TEMP\ps64.exe` (PrintSpoofer), `up2.ps1`, `cred1.ps1` to `cred6.ps1`, `collect2.ps1`; `z1.aspx` to `z9.aspx` and `payload.aspx` in web roots | The pentest crew's files (Medium) | LV, SR |

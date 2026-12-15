@@ -4181,6 +4181,11 @@ Describe 'Host signs from first-hand reports read on 15 December 2026' {
         @{ Name = 'CSFalconService.exe'; Hit = $true }   # Wiz: a fake name of CrowdStrike's sensor
         @{ Name = 'n12345678.txt'; Hit = $true }         # eSentire
         @{ Name = 'n1234567.txt'; Hit = $true }
+        @{ Name = 'conhoz.exe'; Hit = $true }            # WithSecure: started by the MyTaska task
+        @{ Name = 'upsupx3.exe'; Hit = $true }           # WithSecure: creates that task
+        @{ Name = 'cap.run-1a2b3c4d.ps1'; Hit = $true }  # WithSecure: first stage of the privilege escalation framework
+        @{ Name = 'conhost.exe'; Hit = $false }
+        @{ Name = 'cap.run-setup.ps1'; Hit = $false }
         @{ Name = 'n123456.txt'; Hit = $false }
         @{ Name = 'n123456789.txt'; Hit = $false }
         @{ Name = 'notes1234567.txt'; Hit = $false }
