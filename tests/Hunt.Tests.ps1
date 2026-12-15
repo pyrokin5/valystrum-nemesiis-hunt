@@ -641,8 +641,8 @@ Describe 'Behavioural rules (B3 / NEM-HTTP-*)' {
         function FiredIds($rec) { @((Invoke-NemRules $rec).RuleId) }
     }
 
-    It 'has nine rules, each with valid metadata' {
-        @($NemRules).Count | Should -Be 9
+    It 'has ten rules, each with valid metadata' {
+        @($NemRules).Count | Should -Be 10
         foreach ($r in $NemRules) {
             $r.Id           | Should -Match '^NEM-HTTP-\d{3}$'
             $r.Severity     | Should -BeIn @('High', 'Medium', 'Info')
@@ -856,8 +856,9 @@ Describe 'Offline log traversal (Phase D)' {
 
 
 Describe 'Telemetry coverage states (Phase D)' {
-    It 'defines the six documented states' {
-        $CoverageStates.Count | Should -Be 6
+    It 'defines the seven documented states' {
+        $CoverageStates.Count | Should -Be 7
+        $CoverageGapStates | Should -Contain 'Incomplete'
         $CoverageStates | Should -Contain 'No relevant events'
         $CoverageStates | Should -Contain 'Successfully inspected'
     }
@@ -1001,7 +1002,7 @@ Describe 'Log pass (2.0.0 audit fixes)' {
     It 'keeps running the rules after one rule reaches its listing limit' {
         $lines = @($Hdr2) + @(1..3 | ForEach-Object { "2026-12-09 10:00:0$_ 198.51.100.1 GET / - nemesis-killworld-go 404 10" }) + @('2026-12-09 10:05:00 203.0.113.9 GET /x.aspx p=Response.Write(12345678-1) curl 200 10')
         $f = Invoke-TestScan @{ 'u_ex1.log' = $lines } @('u_ex1.log') 2
-        @($f | Where-Object { $_.RuleId -eq 'NEM-HTTP-003' -and $_.Severity -eq 'High' }).Count | Should -Be 1
+        @($f | Where-Object { $_.RuleId -eq 'NEM-HTTP-003' -and $_.Severity -eq 'Medium' }).Count | Should -Be 1
         $scan = @($f | Where-Object { $_.RuleId -eq 'NEM-HTTP-007' })
         $scan.Count | Should -Be 3                        # two listed, plus one "more not listed" line
         ($scan.Detail -join ' ') | Should -Match '1 more'
@@ -1019,9 +1020,10 @@ Describe 'Log pass (2.0.0 audit fixes)' {
         $f = Invoke-TestScan @{ 'u_ex2.log' = @($Hdr2, '2026-12-09 10:00:01 192.0.2.10 GET /search q=%E2%80%9Cred+shoes%E2%80%9D Mozilla 200 10') } @('u_ex2.log')
         @($f | Where-Object { $_.Severity -ne 'Info' }).Count | Should -Be 0
     }
-    It 'still reports Unicode quotes in the URL path as High' {
+    It 'still reports Unicode quotes in the URL path, as an attempt (Medium)' {
         $f = Invoke-TestScan @{ 'u_ex3.log' = @($Hdr2, '2026-12-09 10:00:01 192.0.2.10 GET /%E2%80%9C/WinSxS/x - Mozilla 500 10') } @('u_ex3.log')
-        @($f | Where-Object { $_.Check -eq 'IIS log: Unicode quotes / line separators' -and $_.Severity -eq 'High' }).Count | Should -BeGreaterThan 0
+        @($f | Where-Object { $_.Check -eq 'IIS log: Unicode quotes / line separators' -and $_.Severity -eq 'Medium' }).Count | Should -Be 1
+        @($f | Where-Object { $_.Severity -eq 'High' }).Count | Should -Be 0
     }
     It 'does not match quotes in the query part of an HTTPERR URI' {
         '2026-12-09 10:00:00 192.0.2.10 50000 10.0.0.5 80 HTTP/1.1 GET /search?q=%E2%80%9Cx%E2%80%9D 400 1 BadRequest Pool' | Should -Not -Match $QuoteRx
@@ -1381,10 +1383,18 @@ Describe 'Implant control header in IIS logs (NEM-HTTP-008)' {
         }
     }
     BeforeEach { $script:Captured.Clear() }
-    It 'reports a logged <Field> header, even on a plain URL' -ForEach @(
+    It 'reports a header the client sent, or one logged without its side (<Field>), as Medium NEM-HTTP-011' -ForEach @(
         @{ Field = 'X-Cmd' }, @{ Field = 'cs(X-Cmd)' }, @{ Field = 'X-P' }, @{ Field = 'cs(X-P)' }, @{ Field = 'X-Marker' }
-        @{ Field = 'cs(X-Marker)' }, @{ Field = 'sc(X-Marker)' }, @{ Field = 'X-NT' }, @{ Field = 'cs(X-NT)' }, @{ Field = 'sc(X-NT)' }
+        @{ Field = 'cs(X-Marker)' }, @{ Field = 'X-NT' }, @{ Field = 'cs(X-NT)' }
     ) {
+        [void](Invoke-IisLogScan -Files @(New-HdrLog $Field 'whoami') -Since ([datetime]'2026-12-01') -Staged @())
+        @($Captured | Where-Object RuleId -eq 'NEM-HTTP-008').Count | Should -Be 0
+        $hit = @($Captured | Where-Object RuleId -eq 'NEM-HTTP-011')
+        $hit.Count | Should -Be 1
+        $hit[0].Severity | Should -Be 'Medium'
+        $hit[0].EvidenceType | Should -Be 'ExploitationAttempt'
+    }
+    It 'reports a header the server sent (<Field>) as High NEM-HTTP-008' -ForEach @(@{ Field = 'sc(X-Marker)' }, @{ Field = 'sc(X-NT)' }) {
         [void](Invoke-IisLogScan -Files @(New-HdrLog $Field 'whoami') -Since ([datetime]'2026-12-01') -Staged @())
         $hit = @($Captured | Where-Object RuleId -eq 'NEM-HTTP-008')
         $hit.Count | Should -Be 1
@@ -1392,9 +1402,30 @@ Describe 'Implant control header in IIS logs (NEM-HTTP-008)' {
         $hit[0].Confidence | Should -Be 'Moderate'
         $hit[0].EvidenceType | Should -Be 'PostExploitationActivity'
     }
+    It 'takes the side of a field IIS logs under its own name from applicationHost.config' {
+        # IIS 8.5+ logs a custom field under the name the admin chose, without cs() or sc(); only the configuration
+        # says whether it is a request or a response header.
+        $xml = [xml]'<configuration><system.applicationHost><sites><siteDefaults><logFile><customFields>
+            <add logFieldName="X-Marker" sourceName="X-Marker" sourceType="ResponseHeader" />
+            <add logFieldName="cmd" sourceName="X-Cmd" sourceType="RequestHeader" />
+            <add logFieldName="X-Test" sourceName="X-Test" sourceType="ResponseHeader" />
+            </customFields></logFile></siteDefaults></sites></system.applicationHost></configuration>'
+        $saved = $script:ConfigLogFields
+        try {
+            $script:ConfigLogFields = Get-CustomLogFields $xml
+            Get-ImplantFieldSide 'X-Marker' | Should -Be 'Response'
+            Get-ImplantFieldSide 'cmd' | Should -Be 'Request'
+            Get-ImplantFieldSide 'X-Test' | Should -BeNullOrEmpty
+            [void](Invoke-IisLogScan -Files @(New-HdrLog 'X-Marker' 'ok') -Since ([datetime]'2026-12-01') -Staged @())
+            @($Captured | Where-Object { $_.RuleId -eq 'NEM-HTTP-008' -and $_.Severity -eq 'High' }).Count | Should -Be 1
+            $Captured.Clear()
+            [void](Invoke-IisLogScan -Files @(New-HdrLog 'cmd' 'whoami') -Since ([datetime]'2026-12-01') -Staged @())
+            @($Captured | Where-Object { $_.RuleId -eq 'NEM-HTTP-011' }).Count | Should -Be 1
+        } finally { $script:ConfigLogFields = $saved }
+    }
     It 'stays quiet when the header column is empty' {
         [void](Invoke-IisLogScan -Files @(New-HdrLog 'X-Cmd' '-') -Since ([datetime]'2026-12-01') -Staged @())
-        @($Captured | Where-Object RuleId -eq 'NEM-HTTP-008').Count | Should -Be 0
+        @($Captured | Where-Object { $_.RuleId -in 'NEM-HTTP-008', 'NEM-HTTP-011' }).Count | Should -Be 0
     }
     It 'records whether the header was logged at all, so absence is not read as clean' {
         $script:LogFieldsSeen.Clear()
@@ -1666,12 +1697,12 @@ Describe 'End-to-end run in offline mode' -Skip:($env:OS -ne 'Windows_NT') {
         }
     }
 
-    It 'reports a calculated-output probe as High and exits 2' {
+    It 'reports a calculated-output probe as an attempt (Medium) and exits 1' {
         $r = Invoke-Hunt @($E2eHdr, '2026-12-09 10:05:00 203.0.113.9 GET /x.aspx p=Response.Write(12345678-1) curl 200 10')
-        $r.Code | Should -Be 2
+        $r.Code | Should -Be 1
         $hit = @($r.Rows | Where-Object { $_.RuleId -eq 'NEM-HTTP-003' })
         $hit.Count       | Should -Be 1
-        $hit[0].Severity | Should -Be 'High'
+        $hit[0].Severity | Should -Be 'Medium'
         $hit[0].SourceIP | Should -Be '203.0.113.9'
     }
     It 'exits 3 on clean logs, because the host itself was not inspected' {
@@ -1741,12 +1772,14 @@ Describe 'HoneyLabs honeypot report' {
     ) {
         @((Invoke-NemRules (Rec $Ua)).RuleId) | Should -Not -Contain 'NEM-HTTP-007'
     }
-    It 'NEM-HTTP-008 reports a logged <Field> header' -ForEach @(
-        @{ Field = 'X-C' }, @{ Field = 'cs(X-C)' }, @{ Field = 'X-F' }, @{ Field = 'cs(X-F)' }, @{ Field = 'X-S' }, @{ Field = 'cs(X-S)' }
-        @{ Field = 'X-Implant-Token' }, @{ Field = 'cs(X-Implant-Token)' }, @{ Field = 'X-NemesIIS' }, @{ Field = 'sc(X-NemesIIS)' }
+    It 'reports a logged <Field> header as <Rule>' -ForEach @(
+        @{ Field = 'X-C'; Rule = 'NEM-HTTP-011' }, @{ Field = 'cs(X-C)'; Rule = 'NEM-HTTP-011' }, @{ Field = 'X-F'; Rule = 'NEM-HTTP-011' }
+        @{ Field = 'cs(X-F)'; Rule = 'NEM-HTTP-011' }, @{ Field = 'X-S'; Rule = 'NEM-HTTP-011' }, @{ Field = 'cs(X-S)'; Rule = 'NEM-HTTP-011' }
+        @{ Field = 'X-Implant-Token'; Rule = 'NEM-HTTP-011' }, @{ Field = 'cs(X-Implant-Token)'; Rule = 'NEM-HTTP-011' }
+        @{ Field = 'X-NemesIIS'; Rule = 'NEM-HTTP-011' }, @{ Field = 'sc(X-NemesIIS)'; Rule = 'NEM-HTTP-008' }
     ) {
         [void](Invoke-IisLogScan -Files @(New-HdrLog $Field 'k7d2x') -Since ([datetime]'2026-12-01') -Staged @())
-        @($Captured | Where-Object RuleId -eq 'NEM-HTTP-008').Count | Should -Be 1
+        @($Captured | Where-Object RuleId -eq $Rule).Count | Should -Be 1
     }
     It 'NEM-HTTP-008 leaves X-Token alone: applications use that name for their own tokens' {
         [void](Invoke-IisLogScan -Files @(New-HdrLog 'cs(X-Token)' 'abc') -Since ([datetime]'2026-12-01') -Staged @())
@@ -2191,7 +2224,7 @@ Describe '2.3.1 Arctic Wolf indicators and log-rule fixes' {
             @{ Text = '2026-12-09 10:00:00 10.0.0.5 GET /x/AddHeader(%22X-Marker%22,%22hackedhacked%22)/default.aspx - 80 - 1.2.3.4 - 500' }
         ) {
             $p = $LogPatterns['Public PoC marker in the URL']
-            $p.Sev | Should -Be 'High'
+            $p.Sev | Should -Be 'Medium'
             $Text | Should -Match $p.Rx
             $Text | Should -Match $ExploitRx
         }
@@ -2236,7 +2269,7 @@ Describe '2.3.1 Arctic Wolf indicators and log-rule fixes' {
             @{ Text = 'GET /WinSxS/x/default.aspx - 80' }
         ) {
             $p = $LogPatterns['WinSxS or aspnet_webadmin path (public PoC)']
-            $p.Sev | Should -Be 'High'
+            $p.Sev | Should -Be 'Medium'
             $Text | Should -Match $p.Rx
             $Text | Should -Match $ExploitRx
         }
@@ -2407,8 +2440,12 @@ Describe '2.4.0 finding NemesIIS evidence: compile cache, 4663, HTTPERR and arch
             $r[0].Last | Should -Be $T0.AddHours(3)
             $r[0].Severity | Should -Be 'Medium'
         }
-        It 'rates a listed address High' {
-            (@(Group-ViewStateFailures @(New-Fail '38.107.226.234' 1) $T0))[0].Severity | Should -Be 'High'
+        It 'rates a listed address Medium and marks it, also right after a key change' {
+            # A rejected ViewState is an attempt: the sender's address does not show that anything ran.
+            $r = (@(Group-ViewStateFailures @(New-Fail '38.107.226.234' 1) $T0))[0]
+            $r.Severity | Should -Be 'Medium'
+            $r.Listed | Should -BeTrue
+            (@(Group-ViewStateFailures @(New-Fail '203.0.113.7' 1) $null))[0].Listed | Should -BeFalse
         }
         It 'rates failures within 24 hours after a key change Info, and later ones Medium: <Case>' -ForEach @(
             @{ Case = 'all within 24 h'; H = @(1, 5); Sev = 'Info' }
@@ -2889,7 +2926,7 @@ Describe '2.5.0 version check' {
         $run = New-RunInfo -Version '2.5.0' -RunId 'r' -Start ([datetime]'2026-12-12') -End ([datetime]'2026-12-12') -Since ([datetime]'2026-12-08') -CatalogueAsOf '2026-12-12'
         $c = [pscustomobject]@{ High = 0; Medium = 0; Exposure = 0 }
         $s = Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded @() -Run $run -Report 'r.csv' -LatestVersion '2.6.0'
-        @($s.Keys) | Should -Be @('verdict', 'exitCode', 'high', 'medium', 'exposure', 'gaps', 'partial', 'excludedRules', 'host', 'version', 'latestVersion', 'runId', 'report')
+        @($s.Keys) | Should -Be @('verdict', 'exitCode', 'high', 'medium', 'exposure', 'gaps', 'partial', 'attempts', 'attemptsOnly', 'outcomeUnknown', 'mode', 'excludedRules', 'host', 'version', 'latestVersion', 'runId', 'report')
         $s.latestVersion | Should -Be '2.6.0'
         (Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded @() -Run $run -Report 'r.csv').latestVersion | Should -BeNullOrEmpty
         ConvertTo-SummaryLine $s | Should -Match '"version":"2\.5\.0","latestVersion":"2\.6\.0","runId"'
@@ -3356,7 +3393,7 @@ Describe '2.9.0 source refresh' {
             @{ Text = 'POST /_layouts/15/A.CompileAssemblyFromSource(p) - 443' }
         ) {
             $p = $LogPatterns['VB source in the URL']
-            $p.Sev | Should -Be 'High'
+            $p.Sev | Should -Be 'Medium'
             $Text | Should -Match $p.Rx
         }
         It 'leaves an ordinary SharePoint request alone' {
@@ -3489,9 +3526,9 @@ Describe '2.9.0 source refresh' {
         It 'still treats nms<hex>.txt in Temp as a known name' {
             'nms3fa9c1.txt' -match $TempNameRegex | Should -BeTrue
         }
-        It 'reports a request that reads back nms<hex>.txt as High' {
+        It 'reports a request that reads back nms<hex>.txt (Medium: the request alone, not a file on this server)' {
             $p = $LogPatterns['Command output read-back nms<hex>.txt']
-            $p.Sev | Should -Be 'High'
+            $p.Sev | Should -Be 'Medium'
             'GET /nms3fa9c1.txt - 80 - 203.0.113.7 - 200' | Should -Match $p.Rx
             'GET /news.txt - 80 - 203.0.113.7 - 200' | Should -Not -Match $p.Rx
         }
@@ -3609,7 +3646,10 @@ Describe 'End to end: offline IIS log run' -Skip:($env:OS -ne 'Windows_NT') {
     It 'writes only the summary line to standard output under -SummaryOnly' {
         $Quiet.Lines.Count | Should -Be 1
         $s = $Quiet.Lines[0] | ConvertFrom-Json
-        $s.verdict | Should -Be 'High'
+        $s.verdict | Should -Be 'Medium'   # requests from a listed address are attempts, not a compromise
+        $s.attemptsOnly | Should -BeTrue
+        $s.outcomeUnknown | Should -BeTrue  # logs only: the host was not checked
+        $s.mode | Should -Be 'logsOnly'
         $Quiet.Code | Should -Be $s.exitCode
     }
     It 'still writes the CSV and JSON Lines reports under -SummaryOnly' {
@@ -3618,7 +3658,7 @@ Describe 'End to end: offline IIS log run' -Skip:($env:OS -ne 'Windows_NT') {
     }
     It 'exits with 1 for a finding under -RemediationsExitCode, while the summary keeps the detailed code' {
         $Remed.Lines.Count | Should -Be 1
-        ($Remed.Lines[0] | ConvertFrom-Json).exitCode | Should -Be 2
+        ($Remed.Lines[0] | ConvertFrom-Json).exitCode | Should -Be 1
         $Remed.Code | Should -Be 1
     }
     It 'prints the console report without -SummaryOnly, with the summary as the last line' {
@@ -3638,5 +3678,420 @@ Describe 'Repository files' {
         $Source -match '(?m)^\$ScriptVersion = ''(\d+\.\d+\.\d+)''' | Should -BeTrue
         $v = [regex]::Escape($Matches[1])
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\CITATION.cff') -Raw) | Should -Match "(?m)^version: ""?$v""?\s*$"
+    }
+}
+
+Describe '2.10.0 trustworthy verdicts' {
+    BeforeAll {
+        $script:H10 = '#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port c-ip cs(User-Agent) cs(Referer) sc-status sc-bytes'
+        function New-Log10([string[]]$Lines, [string]$Name = 'u_ex261209.log') {
+            $dir = Join-Path $TestDrive ('l10-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $p = Join-Path $dir $Name
+            [IO.File]::WriteAllLines($p, [string[]]$Lines)
+            Get-Item -LiteralPath $p
+        }
+        function Invoke-Scan10([string[]]$Lines, $Staged = @(), [string]$Name = 'u_ex261209.log') {
+            $script:Captured.Clear()
+            [void](Invoke-IisLogScan -Files @(New-Log10 $Lines $Name) -Since ([datetime]'2026-12-01') -Staged $Staged)
+            $script:Captured.ToArray()
+        }
+        function Line10([string]$Ip, [string]$Stem, [string]$Query = '-', [string]$Status = '200', [string]$Ua = 'Mozilla/5.0', [string]$Ref = '-') {
+            "2026-12-09 10:00:01 10.0.0.5 GET $Stem $Query 443 $Ip $Ua $Ref $Status 500"
+        }
+        function Get-Type10($Row) { if ($Row.EvidenceType) { $Row.EvidenceType } else { Get-DefaultEvidenceType $Row.Check $Row.Severity } }
+    }
+    BeforeDiscovery {
+        function Line10([string]$Ip, [string]$Stem, [string]$Query = '-', [string]$Status = '200', [string]$Ua = 'Mozilla/5.0', [string]$Ref = '-') {
+            "2026-12-09 10:00:01 10.0.0.5 GET $Stem $Query 443 $Ip $Ua $Ref $Status 500"
+        }
+        $script:Quote = "/docs/Q4+$([char]0x201C)Final$([char]0x201D)+Report.pdf"
+    }
+
+    Context 'a request is not a compromise' {
+        It 'gives no High, only Medium, for <Case>' -ForEach @(
+            @{ Case = 'two scanner probes that got 404'; L = @((Line10 '198.51.100.20' '/x/Windows/WinSxS/amd64_aspnet_webadmin/default.aspx' '-' '404'), (Line10 '198.51.100.20' '/%E2%80%9C/x.aspx' '-' '404')) }
+            @{ Case = 'a PDF name with typographic quotes'; L = @(Line10 '192.0.2.10' $Quote) }
+            @{ Case = 'an application export named like command output'; L = @(Line10 '192.0.2.10' '/exports/o_202612.txt') }
+            @{ Case = 'a health page named like a web shell'; L = @(Line10 '192.0.2.10' '/svc_status.aspx') }
+            @{ Case = 'a search for HttpContext.Current'; L = @(Line10 '192.0.2.10' '/search.aspx' 'q=HttpContext.Current') }
+            @{ Case = 'a calculated-output probe'; L = @(Line10 '203.0.113.9' '/x.aspx' 'p=Response.Write(12345678-1)') }
+            @{ Case = 'a scanner-only listed address'; L = @(Line10 '34.101.232.26' '/') }
+            @{ Case = 'a listed exploitation source'; L = @(Line10 '38.107.226.234' '/default.aspx') }
+        ) {
+            $f = Invoke-Scan10 (@($H10) + $L)
+            @($f | Where-Object Severity -eq 'High').Count | Should -Be 0
+            @($f | Where-Object Severity -eq 'Medium').Count | Should -BeGreaterThan 0
+            @($f | Where-Object { $_.Severity -eq 'Medium' -and (Get-Type10 $_) -ne 'ExploitationAttempt' }).Count | Should -Be 0
+        }
+        It 'rates an HTTPERR line with an exploit path Medium' {
+            $f = Invoke-Scan10 @('#Fields: date time c-ip c-port s-ip s-port cs-version cs-method cs-uri sc-status s-siteid s-reason s-queuename',
+                '2026-12-09 10:00:01 198.51.100.9 50000 10.0.0.5 80 HTTP/1.1 GET /x/WinSxS/y/default.aspx 400 1 BadRequest Pool') @() 'httperr1.log'
+            @($f | Where-Object Severity -eq 'High').Count | Should -Be 0
+            @($f | Where-Object { $_.Check -like 'IIS log: WinSxS*' -and $_.Severity -eq 'Medium' }).Count | Should -Be 1
+        }
+        It 'does not read the address and URL patterns in the Referer or User-Agent' {
+            $f = Invoke-Scan10 @($H10, (Line10 '192.0.2.10' '/index.html' '-' '200' 'Mozilla/5.0+38.107.226.234' 'https://x.example/aspnet_webadmin/HttpContext.Current'))
+            @($f | Where-Object Severity -ne 'Info').Count | Should -Be 0
+        }
+        It 'does not take a listed address in the query string for the client' {
+            $f = Invoke-Scan10 @($H10, (Line10 '192.0.2.10' '/track' 'ip=38.107.226.234'))
+            @($f | Where-Object Check -eq 'IIS log: Attacker IP (IoC)').Count | Should -Be 0
+        }
+        It 'finds a listed address in X-Forwarded-For, also when c-ip is public' {
+            $f = Invoke-Scan10 @('#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status X-Forwarded-For', '2026-12-09 10:00:01 198.51.100.7 GET /index.html - 200 38.107.226.234')
+            @($f | Where-Object { $_.Check -eq 'IIS log: Attacker IP (IoC)' -and $_.Severity -eq 'Medium' }).Count | Should -Be 1
+        }
+        It 'counts one Medium row per pattern and lists the matched lines as Info samples' {
+            $f = Invoke-Scan10 @($H10, (Line10 '192.0.2.10' '/search.aspx' 'q=HttpContext.Current'), (Line10 '192.0.2.11' '/search.aspx' 'q=HttpContext.Current'))
+            $rows = @($f | Where-Object Check -eq 'IIS log: VB source in the URL')
+            @($rows | Where-Object Severity -eq 'Medium').Count | Should -Be 1
+            @($rows | Where-Object Severity -eq 'Info').Count | Should -Be 2
+        }
+        It 'says whether an address in the per-client summary is on the indicator list' {
+            $f = Invoke-Scan10 @($H10, (Line10 '38.107.226.234' '/'), (Line10 '192.0.2.10' '/x/Windows/WinSxS/y/default.aspx' '-' '404'))
+            $s = @($f | Where-Object Check -eq 'Attacker-IP / exploit requests in IIS logs')
+            ($s | Where-Object { $_.Detail -match '^38\.107\.226\.234' }).Detail | Should -Match 'listed address'
+            ($s | Where-Object { $_.Detail -match '^192\.0\.2\.10' }).Detail | Should -Match 'not a listed address'
+        }
+    }
+
+    Context 'evidence the server wrote stays High' {
+        It 'rates <Case> <Sev>' -ForEach @(
+            @{ Case = 'a text file served to an ordinary client'; File = 'report.txt'; Ip = '192.0.2.10'; Sev = 'Medium' }
+            @{ Case = 'an archive served to an ordinary client'; File = 'backup.zip'; Ip = '192.0.2.10'; Sev = 'Medium' }
+            @{ Case = 'a text file served to an address that sent exploit requests'; File = 'report.txt'; Ip = '198.51.100.20'; Sev = 'Medium' }
+            @{ Case = 'an archive served to an address that sent exploit requests'; File = 'backup.zip'; Ip = '198.51.100.20'; Sev = 'High' }
+        ) {
+            $staged = @([pscustomobject]@{ Name = $File; Extension = [IO.Path]::GetExtension($File) })
+            # the download comes first in the log: the rating must not depend on the order of the lines
+            $f = Invoke-Scan10 @($H10, (Line10 $Ip "/$File"), (Line10 '198.51.100.20' '/x/Windows/WinSxS/amd64_aspnet_webadmin/default.aspx' '-' '404')) $staged
+            $d = @($f | Where-Object Check -eq 'Possible staged-file download')
+            $d.Count | Should -Be 1
+            $d[0].Severity | Should -Be $Sev
+        }
+        It 'rates the web shell name <Name> (new: <New>, shell code: <Code>) <Want>' -ForEach @(
+            @{ Name = 'svc_status.aspx'; New = $false; Code = $false; Want = 'Medium' }
+            @{ Name = 'svc_status.aspx'; New = $true; Code = $false; Want = 'Medium' }
+            @{ Name = 'svc_status.aspx'; New = $false; Code = $true; Want = 'High' }
+            @{ Name = 'w1a2b3c4d.aspx'; New = $true; Code = $false; Want = 'Medium' }
+            @{ Name = 'nxw3b.aspx'; New = $false; Code = $false; Want = 'High' }
+            @{ Name = 'inject_memshell.aspx'; New = $false; Code = $false; Want = 'High' }
+            @{ Name = 'default.aspx'; New = $true; Code = $true; Want = $null }
+        ) {
+            Get-ShellNameSeverity $Name $New $Code | Should -Be $Want
+        }
+        It 'takes the evidence type of a correlated sequence from its highest member' {
+            $t0 = [datetime]::new(2026, 12, 9, 10, 0, 0, [DateTimeKind]::Utc)
+            function S10($Min, $Sev, $Type) { [pscustomobject]@{ TimestampUtc = $t0.AddMinutes($Min); ClientIp = '203.0.113.9'; SiteId = '1'; UriStem = '/a'; HttpStatus = '200'; SourceFile = 'u.log'; LineNumber = $Min; Patterns = @('p'); RuleIds = @(); Severity = $Sev; EvidenceType = $Type } }
+            $script:Captured.Clear()
+            Invoke-RequestCorrelation -Records @((S10 0 'Medium' 'ExploitationAttempt'), (S10 1 'High' 'PotentialDataExfiltration')) -WindowMinutes 15
+            $c = @($Captured | Where-Object RuleId -eq 'NEM-CORR-001')
+            $c[0].Severity | Should -Be 'High'
+            $c[0].EvidenceType | Should -Be 'PotentialDataExfiltration'
+            $script:Captured.Clear()
+            Invoke-RequestCorrelation -Records @((S10 0 'Medium' 'ExploitationAttempt'), (S10 1 'Medium' 'ExploitationAttempt')) -WindowMinutes 15
+            (@($Captured | Where-Object RuleId -eq 'NEM-CORR-001'))[0].EvidenceType | Should -Be 'ExploitationAttempt'
+        }
+    }
+
+    Context 'client text that ASP.NET copies into an event' {
+        It 'ignores a gadget name in <Case>' -ForEach @(
+            @{ Case = 'the User-Agent of a 1316'; Msg = "Event code: 4009`r`nViewStateException information:`r`n    Exception message: Invalid viewstate. `r`n`tClient IP: 203.0.113.9`r`n`tPort: 5000`r`n`tReferer: `r`n`tPath: /default.aspx`r`n`tUser-Agent: TextFormattingRunProperties`r`n`tViewState: /wEy" }
+            @{ Case = 'the Referer of a 1316'; Msg = "Event code: 4009`r`n    Exception message: Invalid viewstate. `r`n`tClient IP: 203.0.113.9`r`n`tPort: 5000`r`n`tReferer: http://x.example/ActivitySurrogateSelector`r`n`tPath: /a.aspx`r`n`tUser-Agent: curl`r`n`tViewState: x" }
+            @{ Case = 'the Request URL of a 1309'; Msg = "Exception information:`r`n    Exception type: HttpException`r`n    Exception message: Not found`r`nRequest information:`r`n    Request URL: http://x.example/a.aspx?t=TextFormattingRunProperties`r`n    Request path: /a.aspx" }
+        ) {
+            Get-GadgetName $Msg | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'patch state when an attempt arrived' {
+        It 'is <Want> for <Case>' -ForEach @(
+            @{ Case = 'a host that was not checked'; Known = $false; Exposed = $false; Inst = ''; From = ''; T = '2026-12-12 10:00'; Want = 'Unknown' }
+            @{ Case = 'a server that is exposed now'; Known = $true; Exposed = $true; Inst = ''; From = ''; T = '2026-12-12 10:00'; Want = 'Unpatched' }
+            @{ Case = 'a fix without an install date'; Known = $true; Exposed = $false; Inst = ''; From = ''; T = '2026-12-12 10:00'; Want = 'Unknown' }
+            @{ Case = 'an attempt before the install day'; Known = $true; Exposed = $false; Inst = '2026-12-10'; From = '2026-12-11 08:00'; T = '2026-12-09 10:00'; Want = 'Unpatched' }
+            @{ Case = 'an attempt after the fix became active'; Known = $true; Exposed = $false; Inst = '2026-12-10'; From = '2026-12-11 08:00'; T = '2026-12-12 10:00'; Want = 'Patched' }
+            @{ Case = 'an attempt before the fix became active'; Known = $true; Exposed = $false; Inst = '2026-12-10'; From = '2026-12-11 08:00'; T = '2026-12-11 07:00'; Want = 'Unknown' }
+            @{ Case = 'an attempt on the install day after the fix became active'; Known = $true; Exposed = $false; Inst = '2026-12-10'; From = '2026-12-10 21:16:16'; T = '2026-12-10 21:27:08'; Want = 'Patched' }
+            @{ Case = 'a fix with no known time it became active'; Known = $true; Exposed = $false; Inst = '2026-12-10'; From = ''; T = '2026-12-12 10:00'; Want = 'Unknown' }
+        ) {
+            $p = [pscustomobject]@{ Known = $Known; Exposed = $Exposed; InstalledOn = $(if ($Inst) { [datetime]$Inst }); ActiveFrom = $(if ($From) { [datetime]$From }) }
+            Get-PatchStateAt ([datetime]$T) $p | Should -Be $Want
+        }
+    }
+
+    Context 'when the fix became active' {
+        BeforeAll {
+            function Fix10($Day) { [pscustomobject]@{ HotFixID = 'KB5137282'; InstalledOn = $(if ($Day) { [datetime]$Day }) } }
+            function Ev10($State, $Time, $Kb = 'KB5137282') { [pscustomobject]@{ Kb = $Kb; State = $State; Time = [datetime]$Time } }
+        }
+        It 'is <Want> for <Case>' -ForEach @(
+            # the lab: staged, two restarts, Installed written 8 s after the last start
+            @{ Case = 'an install that a restart completed'; Fixes = @('2026-12-14'); Ev = @(@('Staged', '2026-12-14 20:52:51'), @('Installed', '2026-12-14 21:16:16')); Boot = '2026-12-14 21:16:08'; Want = '2026-12-14 21:16:16' }
+            @{ Case = 'a restart after the install day'; Fixes = @('2026-12-10'); Ev = @(@('Staged', '2026-12-10 20:00'), @('Installed', '2026-12-10 21:00')); Boot = '2026-12-12 08:00'; Want = '2026-12-12 08:00' }
+            @{ Case = 'an Installed time before the last start (clock off at start)'; Fixes = @('2026-12-14'); Ev = @(@('Staged', '2026-12-14 17:00'), @('Installed', '2026-12-14 18:00:08')); Boot = '2026-12-14 21:16:08'; Want = '2026-12-14 21:16:08' }
+            @{ Case = 'a restart still pending'; Fixes = @(''); Ev = @(, @('Staged', '2026-12-14 14:24')); Boot = '2026-12-14 10:00'; Want = '' }
+            @{ Case = 'an install with no start after it began'; Fixes = @('2026-12-14'); Ev = @(@('Staged', '2026-12-14 20:00'), @('Installed', '2026-12-14 21:00')); Boot = '2026-12-14 08:00'; Want = '' }
+            @{ Case = 'an install without a Staged record and no start after it'; Fixes = @('2026-12-14'); Ev = @(, @('Installed', '2026-12-14 10:00')); Boot = '2026-12-14 08:00'; Want = '' }
+            @{ Case = 'an install without a Staged record and a start after it'; Fixes = @('2026-12-14'); Ev = @(, @('Installed', '2026-12-14 10:00')); Boot = '2026-12-14 11:00'; Want = '2026-12-14 11:00' }
+            @{ Case = 'only the install day and a start on a later day'; Fixes = @('2026-12-10'); Ev = @(); Boot = '2026-12-11 08:00'; Want = '2026-12-11 08:00' }
+            @{ Case = 'only the install day and a start on that day'; Fixes = @('2026-12-10'); Ev = @(); Boot = '2026-12-10 18:00'; Want = '' }
+            @{ Case = 'no fix in the installed-update list'; Fixes = @(); Ev = @(); Boot = '2026-12-10 18:00'; Want = '' }
+        ) {
+            $f = @($Fixes | ForEach-Object { Fix10 $_ })
+            $e = @($Ev | ForEach-Object { Ev10 $_[0] $_[1] })
+            $got = Get-FixActiveFrom $f $e ([datetime]$Boot)
+            $(if ($got) { $got.ToString('yyyy-MM-dd HH:mm:ss') } else { '' }) | Should -Be $(if ($Want) { ([datetime]$Want).ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
+        }
+        It 'takes the fix that became active last, and is unknown while one of them is not known' {
+            $two = @((Fix10 '2026-12-10'), [pscustomobject]@{ HotFixID = 'KB5137283'; InstalledOn = [datetime]'2026-12-12' })
+            $ev = @((Ev10 'Installed' '2026-12-10 09:00'), (Ev10 'Staged' '2026-12-12 09:00' 'KB5137283'), (Ev10 'Installed' '2026-12-12 10:00' 'KB5137283'))
+            (Get-FixActiveFrom $two $ev ([datetime]'2026-12-12 09:59')).ToString('yyyy-MM-dd HH:mm') | Should -Be '2026-12-12 10:00'
+            Get-FixActiveFrom $two $ev ([datetime]'2026-12-12 08:00') | Should -BeNullOrEmpty
+        }
+    }
+
+    # Get-HotFix's InstalledOn is the UTC day: in the lab (Pacific time) an update installed at 23:10:26 on 14 December
+    # showed 15 December. Each test names its time zone, so it gives the same result on any machine.
+    Context 'install day without a time zone' {
+        BeforeAll {
+            $script:Pacific = [TimeZoneInfo]::FindSystemTimeZoneById('Pacific Standard Time')
+            $script:Tokyo = [TimeZoneInfo]::FindSystemTimeZoneById('Tokyo Standard Time')
+            function Utc($s) { [datetime]::SpecifyKind([datetime]$s, 'Utc') }
+            function Fix15($Day) { [pscustomobject]@{ HotFixID = 'KB5137282'; InstalledOn = [datetime]$Day } }
+        }
+        It 'gives the local and the UTC day of a moment, earliest first' {
+            (Get-DayPair (Utc '2026-12-15 07:13:34') $Pacific | ForEach-Object { $_.ToString('MM-dd') }) -join ',' | Should -Be '12-14,12-15'
+            (Get-DayPair ([datetime]'2026-12-15 07:00') $Tokyo | ForEach-Object { $_.ToString('MM-dd') }) -join ',' | Should -Be '12-14,12-15'
+            (Get-DayPair (Utc '2026-12-15 07:13:34') ([TimeZoneInfo]::Utc) | ForEach-Object { $_.ToString('MM-dd') }) -join ',' | Should -Be '12-15,12-15'
+        }
+        It 'does not call a fix installed after the last start when Windows wrote the next UTC day (Pacific, lab)' {
+            @(Get-FixesAfterBoot @(Fix15 '2026-12-15') ([datetime]'2026-12-14 23:10:18') $Pacific).Count | Should -Be 0
+        }
+        It 'still calls a fix installed after the last start when its day is later on both readings' {
+            @(Get-FixesAfterBoot @(Fix15 '2026-12-16') ([datetime]'2026-12-14 23:10:18') $Pacific).Count | Should -Be 1
+        }
+        It 'rates an attempt after the fix became active as Patched, on the install''s UTC day (Pacific, lab)' {
+            $p = [pscustomobject]@{ Known = $true; Exposed = $false; InstalledOn = [datetime]'2026-12-15'; ActiveFrom = (Utc '2026-12-15 07:10:26') }
+            Get-PatchStateAt (Utc '2026-12-15 07:13:34') $p $Pacific | Should -Be 'Patched'
+            Get-PatchStateAt (Utc '2026-12-14 19:33:40') $p $Pacific | Should -Be 'Unpatched'
+        }
+        It 'does not count a start shortly before the install as the fix being active (Tokyo, no Setup record)' {
+            # installed 08:00 on 15 December in Tokyo = 23:00 UTC on the 14th, so Windows writes the 14th; the start at 07:00
+            # came before the install
+            Get-FixActiveFrom @(Fix15 '2026-12-14') @() ([datetime]'2026-12-15 07:00') $Tokyo | Should -BeNullOrEmpty
+            (Get-FixActiveFrom @(Fix15 '2026-12-14') @() ([datetime]'2026-12-16 07:00') $Tokyo).ToString('yyyy-MM-dd HH:mm') | Should -Be '2026-12-16 07:00'
+        }
+    }
+
+    Context 'attempts that met patched code' {
+        BeforeAll {
+            $script:Fixed = [pscustomobject]@{ Known = $true; Exposed = $false; InstalledOn = [datetime]'2026-12-10'; ActiveFrom = [datetime]'2026-12-11 08:00' }
+        }
+        It 'gives the outcome state "<Want>" for <Case>' -ForEach @(
+            @{ Case = 'no attempt'; Times = @(); Untimed = 0; Exposed = $false; Want = '' }
+            @{ Case = 'attempts after the fix was active'; Times = @('2026-12-12 10:00', '2026-12-13 09:00'); Untimed = 0; Exposed = $false; Want = 'Patched' }
+            @{ Case = 'a first attempt before the restart'; Times = @('2026-12-12 10:00', '2026-12-11 07:00'); Untimed = 0; Exposed = $false; Want = 'Unknown' }
+            @{ Case = 'an attempt without a time'; Times = @('2026-12-12 10:00'); Untimed = 1; Exposed = $false; Want = 'Unknown' }
+            @{ Case = 'only attempts without a time'; Times = @(); Untimed = 2; Exposed = $false; Want = 'Unknown' }
+            @{ Case = 'a finding that says the fix may be off'; Times = @('2026-12-12 10:00'); Untimed = 0; Exposed = $true; Want = 'Exposed' }
+        ) {
+            "$(Get-AttemptOutcomeState @($Times | ForEach-Object { [datetime]$_ }) $Untimed $Fixed $Exposed)" | Should -Be $Want
+        }
+        It 'rates only the attempt rows Info, and keeps host evidence and the HTTP.sys rule' {
+            $mk = { param($c, $s, $t, $r = '') [pscustomobject]@{ Check = $c; Severity = $s; EvidenceType = $t; RuleId = $r; Detail = 'd.' } }
+            $down = @(
+                (& $mk 'IIS log: VB source in the URL' 'Medium' 'ExploitationAttempt')
+                (& $mk 'IIS rule NEM-HTTP-011: Implant control header sent by a client' 'Medium' 'ExploitationAttempt' 'NEM-HTTP-011')
+                (& $mk 'Attacker-IP / exploit requests in IIS logs' 'Medium' 'ExploitationAttempt')
+                (& $mk 'Related exploitation sequence' 'Medium' 'ExploitationAttempt' 'NEM-CORR-001')
+                (& $mk 'ViewState verification failed (1316)' 'Medium' 'ExploitationAttempt' 'NEM-NET-001')
+                (& $mk 'ASP.NET traversal error (1309)' 'Medium' 'ExploitationAttempt')
+                (& $mk 'w3wp read WinSxS default.aspx (4663)' 'Medium' 'ExploitationAttempt')
+                (& $mk 'Firewall log: attacker IP' 'Medium' 'ExploitationAttempt' 'NEM-NET-001'))
+            $keep = @(
+                (& $mk 'IIS rule NEM-HTTP-009: IIS2Bleed short-name 404 then 206 range read' 'Medium' 'ExploitationAttempt' 'NEM-HTTP-009')
+                (& $mk 'IIS rule NEM-HTTP-010: HTTP status 888 (a scanner payload ran, Acronis TRU)' 'Medium' 'PotentialExecutionArtifact' 'NEM-HTTP-010')
+                (& $mk 'Related exploitation sequence' 'High' 'PotentialDataExfiltration' 'NEM-CORR-001')
+                (& $mk 'Carrier read, then compile (4663)' 'Medium' 'ExploitationAttempt' 'NEM-AUDIT-001')
+                (& $mk 'Exploit breakout in a compiled page record' 'Medium' 'ExploitationAttempt' 'NEM-CACHE-001')
+                (& $mk 'Firewall log: attacker IP' 'Medium' 'PostExploitationActivity' 'NEM-NET-001')
+                (& $mk 'Connection to IoC IP (live)' 'Medium' 'PostExploitationActivity' 'NEM-NET-001')
+                (& $mk 'Possible staged-file download' 'Medium' 'PotentialDataExfiltration'))
+            # made like $Findings: @() on a New-Object list throws in Windows PowerShell 5.1 (a ::new() list does not)
+            $rows = New-Object System.Collections.Generic.List[object]
+            foreach ($r in $down + $keep) { $rows.Add($r) }
+            Set-ProbeRowsInfo $rows | Should -Be $down.Count
+            @($down | Where-Object Severity -ne 'Info').Count | Should -Be 0
+            $down[0].Detail | Should -Match 'fix was active'
+            @($keep | Where-Object Severity -eq 'Info').Count | Should -Be 0
+        }
+        It 'counts an attempt in a log without a date and time' {
+            $script:UntimedAttempts = 0
+            [void](Invoke-IisLogScan -Files @(New-Log10 @('#Fields: c-ip cs-uri-stem cs-uri-query sc-status', '38.107.226.234 /default.aspx - 200')) -Since ([datetime]'2026-12-01') -Staged @())
+            $script:UntimedAttempts | Should -Be 1
+        }
+        It 'does not count a request that only an excluded rule flags' {
+            $log = { New-Log10 @('#Fields: date time c-ip cs-uri-stem cs-uri-query sc-status cs(X-Cmd)', '2026-12-10 12:00:00 192.0.2.70 /a.aspx - 200 whoami') }
+            $script:LogAttempts = 0; $script:FirstAttemptUtc = $null
+            [void](Invoke-IisLogScan -Files @(& $log) -Since ([datetime]'2026-12-01') -Staged @())
+            $script:LogAttempts | Should -Be 1   # the line is an attempt when the rule is on
+            $script:ExcludedRules['NEM-HTTP-011'] = @{ High = 0; Medium = 0; Info = 0 }
+            try {
+                $script:LogAttempts = 0; $script:FirstAttemptUtc = $null
+                [void](Invoke-IisLogScan -Files @(& $log) -Since ([datetime]'2026-12-01') -Staged @())
+                $script:LogAttempts | Should -Be 0
+                $script:FirstAttemptUtc | Should -BeNullOrEmpty
+            } finally { $script:ExcludedRules.Remove('NEM-HTTP-011') }
+        }
+    }
+
+    Context 'unknown is not clean' {
+        It 'rates an event log that starts after the window start Incomplete, a gap even for an optional source' {
+            $s = Get-EventLogState ([datetime]'2026-12-14 11:56:57') $true ([datetime]'2026-12-08')
+            $s.State | Should -Be 'Incomplete'
+            $s.Detail | Should -Match '2026-12-14 11:56'
+            Test-CoverageGap 'Incomplete' $true | Should -BeTrue
+            (Get-EventLogState ([datetime]'2026-12-01') $true ([datetime]'2026-12-08')).State | Should -Be 'Successfully inspected'
+            (Get-EventLogState ([datetime]'2026-12-14') $false ([datetime]'2026-12-08')).State | Should -Be 'Incomplete'   # nothing found in a log that misses days is not clean
+            (Get-EventLogState ([datetime]'2026-12-01') $false ([datetime]'2026-12-08')).State | Should -Be 'No relevant events'
+            (Get-EventLogState $null $false ([datetime]'2026-12-08')).State | Should -Be 'No relevant events'
+        }
+        It 'reports a log folder that starts more than a day after the window start and has no older file' {
+            $since = [datetime]::new(2026, 12, 8, 0, 0, 0, [DateTimeKind]::Utc)
+            $rows = @(Get-IisRetentionGaps @(
+                    [pscustomobject]@{ Folder = 'C:\logs\W3SVC1'; Oldest = '2026-12-14 19:33:40'; HasOlderFile = $false }
+                    [pscustomobject]@{ Folder = 'C:\logs\W3SVC2'; Oldest = '2026-12-14 19:33:40'; HasOlderFile = $true }
+                    [pscustomobject]@{ Folder = 'C:\logs\W3SVC3'; Oldest = '2026-12-08 05:00:00'; HasOlderFile = $false }
+                ) $since)
+            $rows.Count | Should -Be 1
+            $rows[0] | Should -Match 'W3SVC1.*2026-12-14 19:33:40'
+        }
+        It 'counts the records in the window per file and keeps the oldest record of any time' {
+            $script:LogFileStats.Clear()
+            $file = New-Log10 @($H10, '2026-11-20 10:00:00 10.0.0.5 GET / - 443 192.0.2.10 x - 200 5', (Line10 '192.0.2.10' '/a'), '2026-12-10 08:00:00 10.0.0.5 GET /b - 443 192.0.2.10 x - 200 5')
+            [void](Invoke-IisLogScan -Files @($file) -Since ([datetime]'2026-12-01') -Staged @())
+            $s = $LogFileStats[$file.FullName]
+            $s.Records | Should -Be 2
+            $s.Oldest | Should -Be '2026-11-20 10:00:00'
+            $s.First | Should -Be '2026-12-09 10:00:01'
+            $s.Last | Should -Be '2026-12-10 08:00:00'
+        }
+        It 'reports a log file without a #Fields line as not read' {
+            $before = $LogReadIssues.Count
+            [void](Invoke-IisLogScan -Files @(New-Log10 @('2026-12-09 10:00:01 192.0.2.10 GET / - 200')) -Since ([datetime]'2026-12-01') -Staged @())
+            $LogReadIssues.Count | Should -Be ($before + 1)
+            $LogReadIssues[-1] | Should -Match '#Fields'
+        }
+        It 'records a log that lacks the client address or URL fields' {
+            $script:LogFieldIssues.Clear()
+            [void](Invoke-IisLogScan -Files @(New-Log10 @('#Fields: date time cs-method sc-status', '2026-12-09 10:00:01 GET 200')) -Since ([datetime]'2026-12-01') -Staged @())
+            $LogFieldIssues.Count | Should -Be 1
+            $LogFieldIssues[0] | Should -Match 'c-ip'
+        }
+        It 'sets attemptsOnly only when every High and Medium finding is an attempt' {
+            $a = [pscustomobject]@{ Check = 'IIS log: VB source in the URL'; Severity = 'Medium'; EvidenceType = 'ExploitationAttempt' }
+            $p = [pscustomobject]@{ Check = 'New service (7045)'; Severity = 'Medium'; EvidenceType = 'Persistence' }
+            $x = [pscustomobject]@{ Check = 'Patch'; Severity = 'High'; EvidenceType = 'Exposure' }
+            Test-AttemptsOnly @($a, $x) | Should -BeTrue
+            Test-AttemptsOnly @($a, $p) | Should -BeFalse
+            Test-AttemptsOnly @($x) | Should -BeFalse
+            Test-AttemptsOnly @() | Should -BeFalse
+        }
+        It 'writes the attempt fields into the summary line' {
+            $run = New-RunInfo -Version '2.10.0' -RunId 'r' -Start ([datetime]'2026-12-14') -End ([datetime]'2026-12-14') -Since ([datetime]'2026-12-08') -CatalogueAsOf '2026-12-14'
+            $c = [pscustomobject]@{ High = 0; Medium = 2; Exposure = 0 }
+            $s = Get-RunSummary -Counts $c -Gaps @() -Partial $false -Excluded @() -Run $run -Report 'r.csv' -Attempts 3 -AttemptsOnly $true -OutcomeUnknown $true -Mode 'logsOnly'
+            ConvertTo-SummaryLine $s | Should -Match '"partial":false,"attempts":3,"attemptsOnly":true,"outcomeUnknown":true,"mode":"logsOnly",'
+        }
+    }
+
+    Context 'Windows Firewall log (format checked on Windows Server 2025)' {
+        It 'rates listed addresses by direction, within the window, in local time' {
+            $p = Join-Path $TestDrive 'pfirewall.log'
+            [IO.File]::WriteAllLines($p, [string[]]@('#Version: 1.5', '#Software: Microsoft Windows Firewall', '#Time Format: Local',
+                    '#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path pid',
+                    '2026-12-10 10:00:00 ALLOW TCP 38.107.226.234 10.0.0.5 50000 80 0 - 0 0 0 - - - RECEIVE 4',
+                    '2026-12-10 10:01:00 DROP TCP 10.0.0.5 149.104.111.71 50001 443 0 - 0 0 0 - - - SEND 1234',
+                    '2026-12-01 10:01:00 ALLOW TCP 10.0.0.5 149.104.111.71 50002 443 0 - 0 0 0 - - - SEND 1234',
+                    '2026-12-10 10:02:00 ALLOW TCP 10.0.0.5 34.101.232.26 50003 443 0 - 0 0 0 - - - SEND 1234',
+                    '2026-12-10 10:03:00 ALLOW TCP 10.0.0.5 192.0.2.10 50004 443 0 - 0 0 0 - - - SEND 1234'))
+            $h = @(Get-FirewallIocHits $p ([datetime]'2026-12-08'))
+            $h.Count | Should -Be 3
+            ($h | Where-Object Remote -eq '38.107.226.234').Severity | Should -Be 'Medium'
+            ($h | Where-Object Remote -eq '149.104.111.71').Severity | Should -Be 'High'
+            ($h | Where-Object Remote -eq '34.101.232.26').Severity | Should -Be 'Medium'
+        }
+        It 'rates a line without a direction column Medium' {
+            $p = Join-Path $TestDrive 'pfirewall-old.log'
+            [IO.File]::WriteAllLines($p, [string[]]@('#Fields: date time action protocol src-ip dst-ip src-port dst-port', '2026-12-10 10:01:00 ALLOW TCP 10.0.0.5 149.104.111.71 50001 443'))
+            (@(Get-FirewallIocHits $p ([datetime]'2026-12-08')))[0].Severity | Should -Be 'Medium'
+        }
+    }
+}
+
+Describe 'Indicators of 13 and 14 December 2026' {
+    It 'flags the marker or name in a command line or script block: <Text>' -ForEach @(
+        @{ Text = 'cmd /c whoami > %TEMP%\kh_of3a9c 2> %TEMP%\kh_ef3a9c & echo KH-END >> %TEMP%\kh_of3a9c' }   # Field Effect
+        @{ Text = '$m = New-Object Threading.Mutex($false, ''NEMGUARD-1d21e53426b9'')' }   # HoneyLabs, Lupovis
+        @{ Text = 'Write-Output NEMGUARD-HEARTBEAT' }
+        @{ Text = 'C:\inetpub\ASPNET_Cache\iisexpress_worker.exe -o 203.0.113.5:443' }   # Unit 42
+    ) {
+        Test-CmdIoc $Text | Should -BeTrue
+    }
+    It 'does not flag <Text>' -ForEach @(
+        @{ Text = '"C:\Program Files\IIS Express\iisexpress.exe" /site:WebApp' }
+        @{ Text = 'notepad.exe C:\notes\khend.txt' }
+    ) {
+        Test-CmdIoc $Text | Should -BeFalse
+    }
+    It 'names the output file <Name> as a suspicious temp file: <Hit>' -ForEach @(
+        @{ Name = 'kh_of3a9c'; Hit = $true }
+        @{ Name = 'kh_ef3a9c'; Hit = $true }
+        @{ Name = 'kh_of'; Hit = $false }
+        @{ Name = 'khof3a9c'; Hit = $false }
+    ) {
+        $Name -match $TempNameRegex | Should -Be $Hit
+    }
+    It 'recognises a file Weaxor renamed to .rox: <Name> is <Hit>' -ForEach @(
+        @{ Name = 'orders.mdf.rox'; Hit = $true }
+        @{ Name = 'bootmgr.rox'; Hit = $true }
+        @{ Name = 'project.roxio'; Hit = $false }
+        @{ Name = 'notes.rox.txt'; Hit = $false }
+    ) {
+        $Name -match $RansomExtRx | Should -Be $Hit
+    }
+    It 'finds the completion marker in both spellings: <Text>' -ForEach @(
+        @{ Text = 'dir 1> nem_1a2b3c4d.txt & echo NEMESIISEND9F3A'; Want = 'NEMESIISEND' }   # Sophos X-Ops
+        @{ Text = 'echo NEMESISEND1A2B'; Want = 'NEMESISEND' }   # a community pack's spelling
+    ) {
+        Test-CommunityMarkerBytes ([Text.Encoding]::ASCII.GetBytes($Text)) | Should -Be $Want
+    }
+    It 'rates a running child of w3wp.exe: <Name> is <Sev>' -ForEach @(
+        @{ Name = 'cmd.exe'; Cl = 'cmd.exe /c whoami'; Sev = 'High' }
+        @{ Name = 'notepad.exe'; Cl = 'C:\Windows\system32\notepad.exe'; Sev = 'Medium' }   # Sophos: an injected stager
+        @{ Name = 'csc.exe'; Cl = 'csc.exe /noconfig @x.cmdline'; Sev = 'Info' }
+    ) {
+        Get-RunningWebChildSeverity $Name $Cl | Should -Be $Sev
+    }
+    It 'knows the attacker account <Name>: <Hit>' -ForEach @(
+        @{ Name = 'svc_iis'; Hit = $true }
+        @{ Name = 'svc_iis2'; Hit = $true }
+        @{ Name = 'nmsadm'; Hit = $true }   # Unit 42
+        @{ Name = 'nmsadmin'; Hit = $false }
+        @{ Name = 'Administrator'; Hit = $false }
+    ) {
+        $Name -match $AttackerAccountRx | Should -Be $Hit
+    }
+    It 'finds a carrier page renamed to defauIt.aspx in a WinSxS folder' {
+        $sxs = Join-Path $TestDrive 'WinSxS'
+        foreach ($d in 'amd64_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15805.0_none_x', 'wow64_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15805.0_none_y', 'amd64_microsoft-windows-notepad_31bf_10.0.1_none_z') { New-Item -ItemType Directory -Force -Path (Join-Path $sxs $d) | Out-Null }
+        Set-Content -LiteralPath (Join-Path $sxs 'amd64_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15805.0_none_x\defauIt.aspx') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $sxs 'wow64_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15805.0_none_y\default.aspx') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $sxs 'amd64_microsoft-windows-notepad_31bf_10.0.1_none_z\defauIt.aspx') -Value 'x'
+        $hit = @(Get-CarrierLockout $sxs)
+        $hit.Count | Should -Be 1
+        $hit[0] | Should -BeLike '*aspnet_webadmin*_x\defauIt.aspx'
     }
 }

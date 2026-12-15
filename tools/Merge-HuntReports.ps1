@@ -7,8 +7,10 @@
     and partial columns; without it the verdict comes from the CSV counts, and a report without High, Medium or
     Exposure findings gets the verdict "Unknown (no .jsonl)", because coverage gaps are only in the summary.
 
-    NemesIIS-Fleet-Hosts.csv: Host, Verdict, ExitCode, High, Medium, Exposure, Gaps, Partial, ToolVersion,
-    CatalogueAsOf, RunStartUTC, OldCopy, ReportFile. OldCopy is Yes when the report comes from an older script version
+    NemesIIS-Fleet-Hosts.csv: Host, Verdict, ExitCode, High, Medium, Exposure, Gaps, Partial, Attempts, AttemptsOnly,
+    OutcomeUnknown, Mode, ToolVersion, CatalogueAsOf, RunStartUTC, OldCopy, ReportFile. The four attempt columns come
+    from the summary of 2.10.0 and later; an older summary gives "unknown", a report without .jsonl leaves them empty.
+    OldCopy is Yes when the report comes from an older script version
     or older indicator lists than the newest seen in the set, or from a version before 2.5.0 (no version column).
     NemesIIS-Fleet-Findings.csv: every finding row of every report, with a ReportFile column.
 
@@ -27,6 +29,10 @@ $ErrorActionPreference = 'Stop'
 # Excel runs a cell that starts with = + - or @ as a formula; the reports already guard this, merged copies of older ones may not.
 function Get-SafeCsvText([string]$Text) { if ($Text -match '^\s*[=+\-@]') { "'" + $Text } else { $Text } }
 function ConvertTo-HuntVersion([string]$Text) { $v = $null; if ([version]::TryParse($Text, [ref]$v)) { $v } else { [version]'0.0' } }
+# A summary field: '' without a summary, 'unknown' when the summary is from a version that did not write it.
+function Get-SummaryField($Summary, [string]$Name) {
+    if (-not $Summary) { '' } elseif ($Summary.PSObject.Properties[$Name]) { $Summary.$Name } else { 'unknown' }
+}
 
 $csvFiles = @(foreach ($p in $Path) {
         if (Test-Path -LiteralPath $p -PathType Container) { Get-ChildItem -LiteralPath $p -Recurse -File -Filter 'Valystrum-NemesIIS-Hunt_*.csv' }
@@ -53,6 +59,8 @@ $hosts = foreach ($f in $csvFiles) {
         Host = $hostName; Verdict = $verdict
         ExitCode = $(if ($sum) { $sum.exitCode } else { '' }); High = $high; Medium = $medium; Exposure = $exposure
         Gaps = $(if ($sum) { $sum.gaps } else { '' }); Partial = $(if ($sum) { $sum.partial } else { '' })
+        Attempts = (Get-SummaryField $sum 'attempts'); AttemptsOnly = (Get-SummaryField $sum 'attemptsOnly')
+        OutcomeUnknown = (Get-SummaryField $sum 'outcomeUnknown'); Mode = (Get-SummaryField $sum 'mode')
         ToolVersion = $(if ($first) { [string]$first.ToolVersion } else { '' }); CatalogueAsOf = $(if ($first) { [string]$first.CatalogueAsOf } else { '' })
         RunStartUTC = $(if ($first) { [string]$first.RunStartUTC } else { '' }); OldCopy = ''; ReportFile = $f.Name
     }

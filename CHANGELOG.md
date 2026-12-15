@@ -6,6 +6,105 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-15
+
+Trustworthy verdicts. A user on Reddit pointed out that scanner probes in the IIS logs made a server look compromised.
+A test confirmed it: on a fresh, unattacked Windows Server 2025 with IIS, 2.9.2 gave verdict High three times
+(unpatched, restart pending, patched), from two ordinary requests: a PDF whose name has typographic quotes, and a search
+for `HttpContext.Current`. The rule is now: High only for evidence the server or host wrote itself; what a client sends
+(the URL, headers, its address, text ASP.NET copies into an event) is never High on its own; a status code never proves
+success; and what is unknown is reported as unknown, never as clean.
+
+The exit code a server returns can change: some 2 become 1 (attempts only) or 0 (attempts that met patched code), and
+some 0 become 3 (a log that does not reach back to `-Since`). There are no new exit codes; the summary line has new fields.
+
+### Changed
+- IIS and HTTPERR log patterns are all Medium (`ExploitationAttempt`), with one Medium row per pattern and the first
+  lines as Info rows. They are matched on the URL only (the address pattern on the client, proxy and `X-Forwarded-For`
+  addresses, `NemesIIS` on the User-Agent), never on the Referer: a listed address in a query string or a Referer is no
+  longer taken for the client.
+- `NEM-HTTP-003` (calculated-output check) is Medium: the request asks for a sum, only the reply would show it.
+- `NEM-HTTP-008` is only a header in the server's reply (`sc(...)`, or a custom field whose `sourceType` in
+  `applicationHost.config` is `ResponseHeader`). A request header, or a field whose side is not known, is the new
+  `NEM-HTTP-011` (Medium). The request headers in `data/indicators.json` now name `NEM-HTTP-011`.
+- A staged file served over HTTP is Medium, and High only for an archive or dump served to an address that also sent
+  exploit requests (rated after the whole log pass, so the order of the lines does not matter).
+- The per-client summary says whether the address is on the indicator list.
+- A correlated sequence (`NEM-CORR-001`) takes the evidence type of its most severe request.
+- 1316 (ViewState rejected) and 1309 (traversal error) from a listed address are Medium, marked as listed. The 1316 text
+  no longer says the key was wrong: the event does not show whether the machine-key check was reached.
+- `NEM-VS-001` ignores the lines where ASP.NET copies the request (address, Referer, path, User-Agent, ViewState, URL)
+  and is Medium / Low: a gadget name in a User-Agent made 2.9.2 report a deserialized ViewState.
+- The 4663 carrier read alone is Medium. `NEM-AUDIT-001` and a `.compiled` breakout record (`NEM-CACHE-001`) are High
+  only when the server ran the unpatched code at that time; otherwise Medium, saying the outcome is unknown or that the
+  fix was active.
+- Web shell names: the generic patterns (`w<8 hex>`, `svc_<6>`, `settings_prod_*`, `win_upd`) are High only when the
+  file also holds command-execution code (`svc_status.aspx` is an ordinary name); the specific names stay High.
+- Windows Firewall log: read with its own `#Fields:` line, inside the window, in local time. This server connecting to a
+  listed address is High (also when dropped); a listed address connecting in, or a log without a direction, is Medium.
+  2.9.2 reported any line with a listed address, of any date, as High.
+- Sysmon 3, the hosts file (comment lines skipped) and live connections use the same rating as other network matches
+  (a scanner address on shared hosting alone is Medium / Low). A live connection is High only when its process is a
+  finding too.
+- Patch step: a `System.Web.dll` below the fixed build while a restart is pending says the update is not active yet,
+  instead of "missing".
+- `desktop.ini` in a Startup folder is not reported.
+- The console no longer says "No published IoC matched" next to Medium findings, which can now be listed addresses.
+
+### Added
+- "Attempt outcome unknown" (Medium): attempts reached the server while it ran the unpatched code, or when the patch time
+  is not known (`-OnlyIisLogs`, no install date, no restart seen, a log line without a time). The fix counts as active
+  from the later of its Installed time in the Setup log (to the second) and the last restart; without a Setup record,
+  from a last restart on a later day than the install. Rows left out with `-ExcludeRule` are not counted as attempts.
+- The patch step shows the exact install time from the Setup log, or says that Windows records the date after the restart.
+- Attempts that met patched code are Info. When the fix was installed and the server restarted before the first attempt,
+  and no finding says the fix may be off, an Info row "Attempt outcome" says so and the attempt rows (log patterns,
+  `NEM-HTTP` request rules, per-client rows, correlated sequences, 1316, 1309, the 4663 carrier read, inbound firewall
+  lines) become Info. A patched server that only saw probes now exits 0 (or 3 with a coverage gap). Host evidence keeps
+  its rating, and so does `NEM-HTTP-009` (HTTP.sys, not closed by the .NET fix).
+- Summary fields `attempts`, `attemptsOnly`, `outcomeUnknown` and `mode` (`host` or `logsOnly`), after `partial`.
+  `partial` is also true when the output cap dropped findings. `tools/Merge-HuntReports.ps1` adds them as columns
+  ("unknown" for an older summary).
+- Coverage state `Incomplete`, a gap also for optional sources: an event log whose oldest event is after `-Since`
+  (overwritten or cleared; in that test a Windows update wrote 19,761 events 4907 and pushed the setup events out of a 20 MB
+  Security log), and an IIS log folder that starts more than a day after `-Since` with no older file. New rows for the
+  Security, System and Application logs, and `IIS log retention`.
+- Coverage row `IIS log fields` when a log does not record `c-ip`, `cs-uri-stem` or `cs-uri-query`; a log file whose
+  lines come before any `#Fields:` line is reported as not read. The IIS W3C row gives the number of records and the
+  first and last time.
+- An Info note when Windows was installed inside the window: setup creates services, accounts and startup files.
+- Host checks from the reports of 2026-12-13 and 2026-12-14, each checked against its source page:
+  - Command lines (High): `KH-END` and the output files `%TEMP%\kh_of<id>` and `kh_ef<id>` (Field Effect: a variant
+    that no longer writes `NEMESIIS-END`), the `NEMGUARD-` markers of a guard a crew leaves behind (HoneyLabs,
+    Lupovis), and `iisexpress_worker.exe`, XMRig under a new name (Unit 42).
+  - A running `notepad.exe` started by `w3wp.exe` is Medium (Sophos found a stager injected into one). As a process
+    event it was already Medium.
+  - The local account `nmsadm` (Unit 42) is High, like `svc_iis*`; the row is now called "Local attacker account (IoC)".
+  - Weaxor's `.rox` extension and `C:\bootmgr.rox` (Sophos).
+  - `defauIt.aspx` in a WinSxS `aspnet_webadmin` folder (Medium): Unit 42 saw a crew rename the carrier page so that
+    other attackers' requests fail.
+  - `preStartInitList.web` changed in the window in `Temporary ASP.NET Files` (Info): Unit 42 saw an attacker DLL listed
+    there, but ASP.NET also writes the file for ordinary sites.
+- `NEMESIISEND`, Sophos's spelling of the marker, is matched next to `NEMESISEND` (Tenrion618) in logs and compiled files.
+- 88 indicators from a source pass on 2026-12-15, 616 in all, each value checked a second time against its source
+  page: Sophos MDR's two ransomware cases and the Sophos CSV of 2026-12-14, Field Effect's update 10, HoneyLabs,
+  Lupovis's NEMGUARD post, and four new sources (watchTowr, Infrawatch, Zero Networks, SANS ISC). Hosts that only
+  probed, and cloud hosts used once, are Low with a review date (51 addresses): on their own they report Medium / Low,
+  never High. Left out: Darktrace's new values (no role, and Darktrace now calls its list investigative context rather
+  than evidence), Tor exit nodes, address ranges, public services and a DNS sinkhole (see docs/SOURCES.md).
+
+### Fixed
+- Patch step: Windows records an update's install date (`Get-HotFix` `InstalledOn`) as the UTC day, and the script read
+  it as a local day. Since 1.1.0, an update installed in the evening on a server west of UTC gave a false High "installed
+  after the last boot". The 2.10.0 outcome check could also call later attempts unpatched, or, east of UTC and without a
+  Setup log record, count a restart just before the install as the fix being active. Every comparison with that day now
+  holds whichever day Windows wrote, and the patch step shows it as a date only. Found in the lab, on Pacific time.
+- Docs: IIS2Bleed is no longer described as unused. Lupovis (2026-12-14) reports one crew using it against internal IIS
+  servers after the patch, with the result not known; MSRC still says it is not exploited. `X-ATOUXL` changes name on
+  every run (Unit 42), so it finds one run only. The MSRC blog lists KB5143587 and KB5143588 as the hotpatch packages
+  for CVE-2026-105519 (the script compares builds, so detection did not change). The reason for leaving out
+  `2.57.122[.]12` is updated: Darktrace now lists `2.57.122[.]129` too, and calls its list investigative context.
+
 ## [2.9.2] - 2026-12-14
 
 Indicators from a post on Reddit's r/threatintel about one affected organisation. The post is not independently

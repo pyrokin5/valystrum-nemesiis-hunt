@@ -124,7 +124,9 @@ Copy the reports (`Valystrum-NemesIIS-Hunt_*.csv` and, with `-JsonLines`, the `.
 ```
 
 `NemesIIS-Fleet-Hosts.csv` has a row per report: host, verdict, exit code, counts, gaps, script version and the date of
-its indicator lists. `OldCopy` is Yes for a report from an older script version, or with older indicator lists, than the
+its indicator lists, and from 2.10.0 on the attempt columns: `AttemptsOnly` (every finding is an exploitation attempt)
+and `OutcomeUnknown` (attempts reached the server while it was unpatched, or when that is not known). Sort on these to
+find the servers with more than attempts, and the attempted servers whose outcome still needs a look. `OldCopy` is Yes for a report from an older script version, or with older indicator lists, than the
 newest in the set. `NemesIIS-Fleet-Findings.csv` holds every finding row with the name of its report. Without the
 `.jsonl` file the verdict comes from the CSV counts, and a report with no High, Medium or exposure finding shows
 "Unknown (no .jsonl)", because coverage gaps are only in the summary. Treat both files as confidential.
