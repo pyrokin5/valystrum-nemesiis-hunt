@@ -11,3 +11,8 @@ InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$LatestTag -replace '^v
 InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$Release.Tag -replace '^v', ''
 InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$Text -replace '\sxmlns="[^"]*"', ''
 InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|($Text -replace $SelfRx, '') -replace '["^]', ''
+# Reviewed 2026-12-15 (2.10.0): a constant -replace pattern that removes the request lines ASP.NET copies into an event
+# (Get-GadgetName), and a summary property read whose name is one of the script's own fixed field names, read only
+# after checking that the property exists (Get-SummaryField). Neither runs text from a log, a file or a parameter.
+InjectionRisk.UnsafeEscaping|Valystrum-NemesIIS-Hunt.ps1|$Message -replace '(?im)^[ \t]*(Client IP|Port|Referer|Path|User-Agent|User agent|ViewState|Request URL|Request path|User host address|User):.*$', ''
+InjectionRisk.StaticPropertyInjection|Merge-HuntReports.ps1|$Summary.$Name
