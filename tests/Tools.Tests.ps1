@@ -669,6 +669,24 @@ Describe 'Merge-HuntReports' {
         $MMsg[0] | Should -Match '3 report\(s\) from 3 host\(s\)'
         $MMsg[0] | Should -Match '2 from an older copy'
     }
+    It 'adds the attempt columns of a 2.10.0 summary, "unknown" for an older summary and nothing without one' {
+        $Hosts[0].AttemptsOnly | Should -Be 'unknown'   # 2.6.0 wrote no such field
+        $Hosts[1].AttemptsOnly | Should -Be ''          # no .jsonl
+        $in = Join-Path $TestDrive 'r210'
+        New-Item -ItemType Directory -Path $in | Out-Null
+        $csv = Join-Path $in 'Valystrum-NemesIIS-Hunt_WEB04_20261214-090000.csv'
+        @(New-Row 'WEB04' 'Medium' 'IIS log: VB source in the URL' 'ExploitationAttempt' $run1) | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+        $s = [ordered]@{ RecordType = 'Summary'; verdict = 'Medium'; exitCode = 1; high = 0; medium = 1; exposure = 0; gaps = 0; partial = $false
+            attempts = 3; attemptsOnly = $true; outcomeUnknown = $true; mode = 'host'; excludedRules = @(); host = 'WEB04'; version = '2.10.0' }
+        [IO.File]::WriteAllText([IO.Path]::ChangeExtension($csv, '.jsonl'), (ConvertTo-Json -InputObject $s -Compress) + "`n")
+        $out = Join-Path $TestDrive 'fleet210'
+        [void](& $Merge -Path $in -OutDir $out)
+        $h = @(Import-Csv -LiteralPath (Join-Path $out 'NemesIIS-Fleet-Hosts.csv'))[0]
+        $h.Attempts | Should -Be '3'
+        $h.AttemptsOnly | Should -Be 'True'
+        $h.OutcomeUnknown | Should -Be 'True'
+        $h.Mode | Should -Be 'host'
+    }
 }
 
 Describe 'Invoke-NableHunt' -Skip:($env:OS -ne 'Windows_NT') {
