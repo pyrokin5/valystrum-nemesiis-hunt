@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-15
+
+New first-hand sources, and checks from their reports. Every new value was checked twice against its source page.
+
+### Changed
+- `w3wp.exe` starting `notepad.exe` is High, as a process event and as a running child (was Medium): ThreatDown saw such
+  a `notepad.exe` start the Weaxor encryptor, next to Sophos's injected stager.
+- `103.96.1[.]40` is listed from ThreatDown, which saw it first-hand (High; before from 360 only), and `45.39.198[.]18`
+  is High (Sophos, WithSecure). Other records carry the roles WithSecure, eSentire, Cynet and HoneyLabs state.
+
+### Added
+- 28 indicators, 644 in all: WithSecure (seven payload hosts, three host names), eSentire (a machine-key thief, the
+  EtherSnake C2 `plexmex1bcd[.]tech` and five SHA-256), ESET (four C2 hosts and the SHA-256 of the NemesIIS Autohunt
+  worm), JPCERT/CC (two addresses), LevelBlue (three SHA-256) and `186.190.215[.]154` (eSentire, F6).
+- The local account `svc32` (Bitdefender, WithSecure): High.
+- Medium, one vendor each: the tasks `MyTaska` and `WHDL_ps_wget` (WithSecure), `WinSvcCacheUpdate` (Zscaler) and
+  `IISCacheMaintenance` (Wiz); `C:\ProgramData\wmca-<8 hex>` with `nm-dog.bat` (Zscaler); `CSFalconService.exe`
+  in a Temp folder (Wiz); the output file `n<7-8 digits>.txt` (eSentire).
+- Medium, a heuristic: an Edge update task (`MicrosoftEdgeUpdateTaskMachineCore` / `MachineUA`) that does not start
+  `MicrosoftEdgeUpdate.exe`.
+- docs/SOURCES.md: the new sources, what was left out and why, and that Datadog and Microsoft disagree on whether the
+  out-of-band update also fixes CVE-2026-142748 (the script follows Microsoft).
+
 ## [2.10.1] - 2026-12-15
 
 The patch step could call an unpatched server fixed. If you ran an earlier version on Windows Server 2025 or on
