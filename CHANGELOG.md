@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-15
+
+The patch step could call an unpatched server fixed. If you ran an earlier version on Windows Server 2025 or on
+Windows 11 24H2, 25H2 or 26H2, run this one again.
+
+### Fixed
+- CVE-2026-105519 on Windows Server 2025 and Windows 11 24H2, 25H2 and 26H2: these have two fixed builds, the normal
+  update of December 10 (26100.34034; Windows 11 .10251) and a lower one for hotpatching (26100.33922; .10187). The
+  script used the lower one for every host, so a server on the normal December 8 update (26100.34029; .10248), which
+  does not have this fix, was reported as "at or above the fix", and a run without other findings ended with exit
+  code 0 (or 3 with a coverage gap) instead of 4. The row now says that the December 8 update is there and the December 10 one is missing.
+- NemesIIS itself on Windows 11 26H2: the fixed .NET 4.8.1 `System.Web.dll` there is 4.8.10011.0, not the 4.8.9366.0 of
+  every other 4.8.1 system, so the unfixed October build 4.8.10008.0 was reported as fixed.
+- CVE-2026-105519 needs ASP.NET Forms authentication or URL based authorization (MSRC since 2026-12-12), not Forms
+  authentication only. The README's patch step names the December 10 Windows update.
+- docs: MSRC lists 20 product rows, not 21, and no December fix for Windows 11 23H2 is published.
+
 ## [2.10.0] - 2026-12-15
 
 Trustworthy verdicts. A user on Reddit pointed out that scanner probes in the IIS logs made a server look compromised.

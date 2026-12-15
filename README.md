@@ -40,7 +40,7 @@ machine keys.** Patch, then hunt.
 
 | CVE | What | Fix | Status (MSRC) | What the script does |
 |---|---|---|---|---|
-| CVE-2026-105519 | IIS path-equivalence bypass of access rules; needs ASP.NET Forms authentication with path-based rules | Separate out-of-band Windows update, December 10 | Exploited | Compares the Windows revision with the fixed one and reports Medium if it is lower |
+| CVE-2026-105519 | IIS path-equivalence bypass of access rules; needs ASP.NET Forms authentication or URL based authorization | Separate out-of-band Windows update, December 10 | Exploited | Compares the Windows revision with the fixed one and reports Medium if the fix is missing; on Server 2025 and Windows 11 24H2 to 26H2 it tells the normal update and the hotpatch apart |
 | CVE-2026-145705 ("IIS2Bleed") | HTTP.sys memory read over HTTP/2 or HTTP/3 that can leak `web.config`, including an explicit machine key | December Windows cumulative update (also in the December 10 update) | MSRC: not exploited. Lupovis (2026-12-14) reports one crew using it against internal servers after the patch, with the result not known. A public proof of concept exists for the leak | Says so in the patch step, and reports the request pattern Elastic describes as an attempt (`NEM-HTTP-009`). No IPs or hashes are published |
 
 ## What it checks
@@ -283,7 +283,7 @@ For Intune, ConfigMgr, Defender Live Response, Velociraptor and RMM tools:
 - **Summary line.** The last line the script writes to standard output is one line of JSON, at most 1,000 characters:
 
   ```json
-  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"attempts":14,"attemptsOnly":true,"outcomeUnknown":false,"mode":"host","excludedRules":[],"host":"WEB01","version":"2.10.0","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
+  {"verdict":"Medium","exitCode":1,"high":0,"medium":2,"exposure":0,"gaps":1,"partial":false,"attempts":14,"attemptsOnly":true,"outcomeUnknown":false,"mode":"host","excludedRules":[],"host":"WEB01","version":"2.10.1","latestVersion":null,"runId":"...","report":"C:\\IR\\Valystrum-NemesIIS-Hunt_WEB01_20261212-090730.csv"}
   ```
 
   `verdict` is `High`, `Medium`, `Exposure`, `CoverageGap` or `NoIndicators`, and `exitCode` is the code `-ExitCode` gives,
@@ -341,9 +341,10 @@ Scanner IPs on shared cloud and mobile ranges are Low confidence and expire; blo
    names; keep old `.gz` and `.zip` logs too), `C:\Windows\Temp`, `Temporary ASP.NET Files`, any compile
    folder a site sets with `<compilation tempDirectory>`, and suspicious files **before** changing anything.
    Do not clear the compile cache first: an empty cache proves nothing.
-2. **Patch**: install the December 2026 .NET Framework update *and* the December Windows
-   cumulative update (fixes the related HTTP.sys bug CVE-2026-145705, "IIS2Bleed", which can leak
-   `web.config` including an explicit machine key). Restart.
+2. **Patch**: install the December 2026 .NET Framework update *and* the Windows update of December 10
+   or later. Only that Windows update fixes CVE-2026-105519; the one of December 8 does not. Both fix the
+   related HTTP.sys bug CVE-2026-145705 ("IIS2Bleed"), which can leak `web.config` including an explicit
+   machine key. Restart.
 3. **Rotate** all ASP.NET machine keys (`web.config`, root `web.config`, `machine.config`, and
    `HKLM\SOFTWARE\Microsoft\ASP.NET\4.0.30319.0\AutoGenKeys`), connection strings and
    service-account passwords. Invalidate existing sessions.

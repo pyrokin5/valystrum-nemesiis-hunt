@@ -7,7 +7,7 @@ authors:
 abstract: >-
   Read-only, offline PowerShell 5.1 hunt script for exploitation of CVE-2026-142748
   ("NemesIIS") on Windows IIS servers, with a sourced indicator catalogue.
-version: "2.10.0"
+version: "2.10.1"
 date-released: "2026-12-15"
 license: MIT
 repository-code: "https://github.com/valystrum/Valystrum-NemesIIS-Hunt"
